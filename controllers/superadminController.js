@@ -277,8 +277,14 @@ exports.approveTransaction = async (req, res) => {
         const Plan = require('../models/Plan');
         const dbPlan = await Plan.findOne({ id: transaction.planRequested }).lean();
         
-        const endDate = new Date();
-        endDate.setDate(endDate.getDate() + 30);
+        // التجديد يمتد من تاريخ الانتهاء الحالي إذا كان الاشتراك ما زال سارياً
+        const existingSub = await Subscription.findOne({ customerId: transaction.customerId }).lean();
+        const now = new Date();
+        const baseDate = existingSub && existingSub.endDate && new Date(existingSub.endDate) > now
+            ? new Date(existingSub.endDate)
+            : now;
+        const durationDays = (dbPlan && dbPlan.durationDays) || 30;
+        const endDate = new Date(baseDate.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
         await Subscription.findOneAndUpdate(
             { customerId: transaction.customerId },
@@ -286,7 +292,8 @@ exports.approveTransaction = async (req, res) => {
                 planType: transaction.planRequested,
                 status: 'active',
                 endDate,
-                limits: dbPlan ? dbPlan.limits : { maxItems: 200, maxSales: 200, maxExpenses: 200, maxAiTokensPerCycle: 50000 }
+                limits: dbPlan ? dbPlan.limits : { maxItems: 200, maxSales: 200, maxExpenses: 200, maxAiTokensPerCycle: 50000 },
+                ...(existingSub ? {} : { startDate: now })
             },
             { upsert: true }
         );
@@ -380,6 +387,10 @@ exports.updatePlan = async (req, res) => {
         const plan = await Plan.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
         if (!plan) {
             return res.status(404).json({ status: false, message: 'الخطة غير موجودة' });
+        }
+        // مزامنة حدود الاشتراكات النشطة على نفس الخطة
+        if (plan.limits) {
+            await Subscription.updateMany({ planType: plan.id }, { $set: { limits: plan.limits } });
         }
         res.json({ status: true, data: plan, message: 'تم تحديث الخطة بنجاح' });
     } catch (error) {

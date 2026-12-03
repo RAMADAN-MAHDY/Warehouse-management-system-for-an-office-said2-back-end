@@ -24,10 +24,26 @@ exports.addReturn = async (req, res) => {
             return res.status(404).json({ status: false, message: 'فاتورة المبيعات غير موجودة' });
         }
 
-        // 2. Validate quantity (cannot return more than sold)
-        if (quantity > sale.quantity) {
+        // 2. Validate quantity (cannot return more than sold - cumulative)
+        const qty = Number(quantity);
+        if (!Number.isFinite(qty) || qty <= 0) {
             await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'الكمية المرتجعة أكبر من الكمية المباعة' });
+            return res.status(400).json({ status: false, message: 'الكمية المرتجعة يجب أن تكون رقماً أكبر من صفر' });
+        }
+
+        const previousReturns = await Return.aggregate([
+            { $match: { customerId: req.customerId, saleInvoiceId: sale._id } },
+            { $group: { _id: null, total: { $sum: '$quantity' } } }
+        ]).session(session);
+        const alreadyReturned = previousReturns[0]?.total || 0;
+        const remainingReturnable = sale.quantity - alreadyReturned;
+
+        if (qty > remainingReturnable) {
+            await session.abortTransaction();
+            return res.status(400).json({
+                status: false,
+                message: `لا يمكن إرجاع ${qty} قطعة: الكمية المباعة ${sale.quantity}، تم إرجاع ${alreadyReturned} سابقاً، والمتبقي القابل للإرجاع ${remainingReturnable} فقط`
+            });
         }
 
         // 3. Find the item

@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const Client = require('../models/Client');
 const SaleInvoice = require('../models/SaleInvoice');
+const Return = require('../models/Return');
 
 const normalizeName = (value) => {
     const str = String(value || '').trim();
@@ -172,6 +173,26 @@ exports.getClientBalance = async (req, res) => {
             }
         ]);
 
+        // إجمالي المرتجعات على فواتير هذا العميل (تُخصم من الرصيد)
+        const returnsAgg = await Return.aggregate([
+            {
+                $lookup: {
+                    from: 'saleinvoices',
+                    localField: 'saleInvoiceId',
+                    foreignField: '_id',
+                    as: 'invoice'
+                }
+            },
+            { $unwind: '$invoice' },
+            {
+                $match: {
+                    'invoice.clientId': new mongoose.Types.ObjectId(id),
+                    'invoice.customerId': req.customerId
+                }
+            },
+            { $group: { _id: null, total: { $sum: '$total' } } }
+        ]);
+
         const { page = 1, limit = 10 } = req.query;
         const pageNum = Math.max(1, parseInt(page));
         const limitNum = Math.min(50, Math.max(1, parseInt(limit)));
@@ -186,7 +207,9 @@ exports.getClientBalance = async (req, res) => {
         ]);
 
         const fin = summary[0] || { totalInvoiced: 0, totalPaid: 0, invoiceCount: 0 };
-        const totalRemaining = fin.totalInvoiced - fin.totalPaid;
+        const totalReturns = returnsAgg[0]?.total || 0;
+        const netInvoiced = fin.totalInvoiced - totalReturns;
+        const totalRemaining = netInvoiced - fin.totalPaid;
 
         return res.status(200).json({
             status: true,
@@ -195,6 +218,8 @@ exports.getClientBalance = async (req, res) => {
                 client,
                 balance: {
                     totalInvoiced: fin.totalInvoiced,
+                    totalReturns,
+                    netInvoiced,
                     totalPaid: fin.totalPaid,
                     totalRemaining,
                     invoiceCount: fin.invoiceCount
