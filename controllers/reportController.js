@@ -59,7 +59,10 @@ exports.getSummary = async (req, res) => {
             ]),
             Expense.find({ customerId: cid }).lean(),
             SaleInvoice.find({ customerId: cid }).sort({ createdAt: -1 }).limit(5).lean(),
-            Item.find({ customerId: cid, quantity: { $lt: 5 } }).limit(10).lean(),
+            Item.find({
+                customerId: cid,
+                $expr: { $lt: ['$quantity', { $ifNull: ['$minQuantity', 5] }] }
+            }).limit(10).lean(),
             SaleInvoice.countDocuments({ customerId: cid, paymentStatus: 'unpaid' }),
             SaleInvoice.countDocuments({ customerId: cid, paymentStatus: 'partial' }),
             Client.findOne({ customerId: cid, balance: { $gt: 0 } }).sort({ balance: -1 }).lean()
@@ -309,7 +312,7 @@ exports.getDailySummary = async (req, res) => {
         startDate.setDate(startDate.getDate() - days + 1);
         startDate.setHours(0, 0, 0, 0);
 
-        const [salesByDay, returnsByDay] = await Promise.all([
+        const [salesByDay, returnsByDay, expensesByDay] = await Promise.all([
             SaleInvoice.aggregate([
                 { $match: { customerId: cid, createdAt: { $gte: startDate } } },
                 {
@@ -327,7 +330,17 @@ exports.getDailySummary = async (req, res) => {
                 {
                     $group: {
                         _id: { $dateToString: { format: '%Y-%m-%d', date: '$date' } },
-                        returns: { $sum: '$total' }
+                        returns: { $sum: '$total' },
+                        returnsCost: { $sum: { $multiply: ['$quantity', { $ifNull: ['$costPrice', 0] }] } }
+                    }
+                }
+            ]),
+            Expense.aggregate([
+                { $match: { customerId: cid, date: { $gte: startDate } } },
+                {
+                    $group: {
+                        _id: { $dateToString: { format: '%Y-%m-%d', date: '$date' } },
+                        expenses: { $sum: '$amount' }
                     }
                 }
             ])
@@ -335,7 +348,13 @@ exports.getDailySummary = async (req, res) => {
 
         // بناء map للمرتجعات لسهولة البحث
         const returnsMap = {};
-        returnsByDay.forEach(r => { returnsMap[r._id] = r.returns; });
+        const returnsCostMap = {};
+        returnsByDay.forEach(r => {
+            returnsMap[r._id] = r.returns;
+            returnsCostMap[r._id] = r.returnsCost || 0;
+        });
+        const expensesMap = {};
+        expensesByDay.forEach(e => { expensesMap[e._id] = e.expenses; });
 
         // بناء مصفوفة الأيام كاملة (بما فيها الأيام التي لا يوجد فيها مبيعات = صفر)
         const result = [];
@@ -344,13 +363,18 @@ exports.getDailySummary = async (req, res) => {
             d.setDate(startDate.getDate() + i);
             const dateStr = d.toISOString().slice(0, 10);
             const dayData = salesByDay.find(s => s._id === dateStr);
-            const netSales = (dayData?.sales || 0) - (returnsMap[dateStr] || 0);
-            const netCogs = dayData?.cogs || 0;
+            const dayReturns = returnsMap[dateStr] || 0;
+            const dayExpenses = expensesMap[dateStr] || 0;
+            const netSales = (dayData?.sales || 0) - dayReturns;
+            // تكلفة المرتجعات تُخصم أيضاً حتى يطابق صافي الربح صفحة الأرباح
+            const netCogs = (dayData?.cogs || 0) - (returnsCostMap[dateStr] || 0);
             result.push({
                 date: dateStr,
                 sales: parseFloat(netSales.toFixed(2)),
                 cogs: parseFloat(netCogs.toFixed(2)),
-                profit: parseFloat((netSales - netCogs).toFixed(2)),
+                returns: parseFloat(dayReturns.toFixed(2)),
+                expenses: parseFloat(dayExpenses.toFixed(2)),
+                profit: parseFloat((netSales - netCogs - dayExpenses).toFixed(2)),
                 count: dayData?.count || 0
             });
         }
@@ -575,7 +599,7 @@ exports.getInventoryReport = async (req, res) => {
             ];
         }
         if (lowStock === 'true') {
-            filter.quantity = { $lt: 5 };
+            filter.$expr = { $lt: ['$quantity', { $ifNull: ['$minQuantity', 5] }] };
         }
 
         const [items, aggregate] = await Promise.all([
@@ -589,7 +613,7 @@ exports.getInventoryReport = async (req, res) => {
                         totalValue: { $sum: { $multiply: ["$price", "$quantity"] } },
                         totalQuantity: { $sum: "$quantity" },
                         outOfStock: { $sum: { $cond: [{ $eq: ["$quantity", 0] }, 1, 0] } },
-                        lowStock: { $sum: { $cond: [{ $lt: ["$quantity", 5] }, 1, 0] } }
+                        lowStock: { $sum: { $cond: [{ $lt: ["$quantity", { $ifNull: ["$minQuantity", 5] }] }, 1, 0] } }
                     }
                 }
             ])

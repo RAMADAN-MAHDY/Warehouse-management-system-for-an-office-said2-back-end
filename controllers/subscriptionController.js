@@ -155,8 +155,14 @@ exports.activateSubscription = async (req, res) => {
         const planConfig = await getPlanConfig(transaction.planRequested);
         if (!planConfig) return res.status(400).json({ status: false, message: 'تكوين الخطة غير موجود' });
 
-        const endDate = new Date();
-        endDate.setDate(endDate.getDate() + 30);
+        // التجديد يمتد من تاريخ الانتهاء الحالي إذا كان الاشتراك ما زال سارياً
+        const existing = await Subscription.findOne({ customerId: transaction.customerId }).lean();
+        const now = new Date();
+        const baseDate = existing && existing.endDate && new Date(existing.endDate) > now
+            ? new Date(existing.endDate)
+            : now;
+        const durationDays = planConfig.durationDays || 30;
+        const endDate = new Date(baseDate.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
         await Subscription.findOneAndUpdate(
             { customerId: transaction.customerId },
@@ -164,7 +170,8 @@ exports.activateSubscription = async (req, res) => {
                 planType: transaction.planRequested,
                 status: 'active',
                 endDate,
-                limits: planConfig.limits
+                limits: planConfig.limits,
+                ...(existing ? {} : { startDate: now })
             },
             { upsert: true }
         );
