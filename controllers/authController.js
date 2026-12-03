@@ -1,5 +1,6 @@
 const User = require('../models/User');
 const Subscription = require('../models/Subscription');
+const Plan = require('../models/Plan');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { generateUniqueCustomerId } = require('../utils/generateCustomerId');
@@ -15,7 +16,7 @@ exports.registerUser = async (req, res) => {
 // console.log(role);
         const userExists = await User.findOne({ username });
         if (userExists) {
-            return res.status(400).json({ status: false, message: 'Username already exists', data: null });
+            return res.status(400).json({ status: false, message: 'اسم المستخدم موجود بالفعل', data: null });
         }
 
         // توليد معرف عميل فريد
@@ -27,14 +28,15 @@ exports.registerUser = async (req, res) => {
         const endDate = new Date();
         endDate.setDate(endDate.getDate() + 30);
 
+        const freePlan = await Plan.findOne({ id: 'free' }).lean();
         await Subscription.create({
             customerId,
             planType: 'free',
             status: 'active',
             startDate: new Date(),
             endDate,
-            limits: {
-                maxItems: 200, // منح صلاحيات احترافية مؤقتاً
+            limits: freePlan && freePlan.limits ? freePlan.limits : {
+                maxItems: 200,
                 maxSales: 200,
                 maxExpenses: 200,
                 maxAiTokensPerCycle: 50000
@@ -45,7 +47,7 @@ exports.registerUser = async (req, res) => {
 
         return res.status(201).json({
             status: true,
-            message: 'User registered successfully',
+            message: 'تم إنشاء الحساب بنجاح',
             data: {
                 user: user.toJSON(),
                 customerId,
