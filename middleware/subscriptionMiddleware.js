@@ -3,6 +3,7 @@ const Item = require('../models/Item');
 const SaleInvoice = require('../models/SaleInvoice');
 const Purchase = require('../models/Purchase');
 const Expense = require('../models/Expense');
+const { resolveEffectiveLimits } = require('../utils/planLimits');
 
 /**
  * Middleware للتحقق من حالة الاشتراك قبل تنفيذ العمليات الحساسة
@@ -45,6 +46,10 @@ const checkSubscription = async (req, res, next) => {
                 type: 'ACCOUNT_RESTRICTED'
             });
         }
+
+        // مزامنة الحدود مع خطة الاشتراك الحالية قبل تمرير الطلب
+        const effectiveLimits = await resolveEffectiveLimits(subscription);
+        if (effectiveLimits) subscription.limits = effectiveLimits;
 
         // إذا كان كل شيء تمام، انتقل للمرحلة التالية
         req.subscription = subscription;

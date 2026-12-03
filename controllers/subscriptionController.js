@@ -8,6 +8,7 @@ const Plan = require('../models/Plan');
 const User = require('../models/User');
 const { createNotification } = require('./notificationController');
 const { submitPaymentSchema } = require('../validations/subscriptionValidation');
+const { resolveEffectiveLimits } = require('../utils/planLimits');
 
 // Removed hardcoded PLANS object to use dynamic Plan model from DB
 
@@ -36,6 +37,9 @@ exports.getSubscriptionStatus = async (req, res) => {
             });
         }
 
+        // مزامنة حدود الاشتراك مع حدود خطته الحالية في قاعدة البيانات
+        const effectiveLimits = await resolveEffectiveLimits(subscription);
+
         const cid = req.customerId;
         const [itemsCount, salesCount, purchasesCount, expensesCount] = await Promise.all([
             Item.countDocuments({ customerId: cid }),
@@ -51,7 +55,7 @@ exports.getSubscriptionStatus = async (req, res) => {
                 status: subscription.status,
                 startDate: subscription.startDate,
                 endDate: subscription.endDate,
-                limits: subscription.limits,
+                limits: effectiveLimits || subscription.limits,
                 usage: {
                     items: itemsCount,
                     sales: salesCount + purchasesCount,
