@@ -112,13 +112,15 @@ app.use(compression());
 
 // Auth endpoints – حماية أقوى
 // في بيئة الاختبار بنرفع الحد عشان الاختبارات ما تتصادمش
-const rateLimitMax = process.env.NODE_ENV === 'test' ? 100000 : 20;
+const rateLimitMax = process.env.NODE_ENV === 'test' ? (Number(process.env.TEST_AUTH_RATE_LIMIT) || 100000) : 20;
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: rateLimitMax,
   standardHeaders: true,
   legacyHeaders: false,
+  // GET /me بيتنادى مع كل فتح للصفحة، فمايتحسبش على ليمتر الدخول والتسجيل
+  skip: (req) => req.method === 'GET' && req.path === '/me',
 });
 
 // باقي API
