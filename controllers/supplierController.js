@@ -18,7 +18,7 @@ exports.listSuppliers = async (req, res) => {
 
         res.status(200).json({
             status: true,
-            message: 'Suppliers',
+            message: 'الموردون',
             data,
             pagination: {
                 total,
@@ -45,10 +45,10 @@ exports.createSupplier = async (req, res) => {
             balance: 0
         });
 
-        res.status(201).json({ status: true, message: 'Supplier created', data: doc });
+        res.status(201).json({ status: true, message: 'تم إضافة المورد', data: doc });
     } catch (error) {
         if (error?.code === 11000) {
-            return res.status(409).json({ status: false, message: 'Supplier already exists', data: null });
+            return res.status(409).json({ status: false, message: 'المورد موجود بالفعل', data: null });
         }
         res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -59,9 +59,9 @@ exports.getSupplier = async (req, res) => {
         const { id } = req.params;
         const doc = await Supplier.findOne({ _id: id, customerId: req.customerId }).lean();
         if (!doc) {
-            return res.status(404).json({ status: false, message: 'Supplier not found', data: null });
+            return res.status(404).json({ status: false, message: 'المورد غير موجود', data: null });
         }
-        res.status(200).json({ status: true, message: 'Supplier', data: doc });
+        res.status(200).json({ status: true, message: 'بيانات المورد', data: doc });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -79,13 +79,13 @@ exports.updateSupplier = async (req, res) => {
         );
         
         if (!updatedDoc) {
-            return res.status(404).json({ status: false, message: 'Supplier not found', data: null });
+            return res.status(404).json({ status: false, message: 'المورد غير موجود', data: null });
         }
         
-        res.status(200).json({ status: true, message: 'Supplier updated', data: updatedDoc });
+        res.status(200).json({ status: true, message: 'تم تحديث المورد', data: updatedDoc });
     } catch (error) {
         if (error?.code === 11000) {
-            return res.status(409).json({ status: false, message: 'Supplier already exists', data: null });
+            return res.status(409).json({ status: false, message: 'المورد موجود بالفعل', data: null });
         }
         res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -96,9 +96,9 @@ exports.deleteSupplier = async (req, res) => {
         const { id } = req.params;
         const doc = await Supplier.findOneAndDelete({ _id: id, customerId: req.customerId });
         if (!doc) {
-            return res.status(404).json({ status: false, message: 'Supplier not found', data: null });
+            return res.status(404).json({ status: false, message: 'المورد غير موجود', data: null });
         }
-        res.status(200).json({ status: true, message: 'Supplier deleted', data: null });
+        res.status(200).json({ status: true, message: 'تم حذف المورد', data: null });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -115,7 +115,7 @@ exports.getSupplierPayments = async (req, res) => {
         const PurchaseInvoicePayment = require('../models/PurchaseInvoicePayment');
 
         if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'Invalid supplier id', data: null });
+            return res.status(400).json({ status: false, message: 'المورد المختار غير صالح', data: null });
         }
 
         const supplier = await Supplier.findOne({ _id: id, customerId: req.customerId }).lean();
@@ -135,7 +135,7 @@ exports.getSupplierPayments = async (req, res) => {
 
         return res.status(200).json({
             status: true,
-            message: 'Supplier payments',
+            message: 'مدفوعات المورد',
             data: payments
         });
     } catch (error) {

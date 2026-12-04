@@ -26,7 +26,7 @@ exports.list = async (req, res) => {
 
         res.status(200).json({
             status: true,
-            message: 'Purchases',
+            message: 'المشتريات',
             data: purchases,
             totalPurchasesValue,
             pagination: {
@@ -48,7 +48,7 @@ exports.create = async (req, res) => {
         // البحث عن المنتج المرتبط
         const item = await Item.findOne({ customerId: req.customerId, modelNumber, name });
         if (!item) {
-            return res.status(404).json({ status: false, message: 'Item not found. Please create the item first.', data: null });
+            return res.status(404).json({ status: false, message: 'الصنف غير موجود، يرجى إضافته أولاً', data: null });
         }
 
         // حساب المبلغ الإجمالي للشراء
@@ -85,7 +85,7 @@ exports.create = async (req, res) => {
             purchaseId: doc._id,
             changes: doc.toObject()
         });
-        res.status(201).json({ status: true, message: 'Purchase created', data: doc });
+        res.status(201).json({ status: true, message: 'تم إنشاء عملية الشراء', data: doc });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -97,7 +97,7 @@ exports.update = async (req, res) => {
         const { modelNumber, name, quantity, price, supplier, date } = req.body;
         const amount = Number(price) * Number(quantity);
         const before = await Purchase.findOne({ _id: id, customerId: req.customerId }).lean();
-        if (!before) return res.status(404).json({ status: false, message: 'Purchase not found', data: null });
+        if (!before) return res.status(404).json({ status: false, message: 'عملية الشراء غير موجودة', data: null });
         const doc = await Purchase.findByIdAndUpdate(
             id,
             {
@@ -122,7 +122,7 @@ exports.update = async (req, res) => {
             purchaseId: doc._id,
             changes: { before, after: doc }
         });
-        res.status(200).json({ status: true, message: 'Purchase updated', data: doc });
+        res.status(200).json({ status: true, message: 'تم تحديث عملية الشراء', data: doc });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -149,9 +149,9 @@ exports.addPurchaseAdjustmentApi = async (req, res) => {
 exports.remove = async (req, res) => {
     try {
         const { id } = req.params;
-        if (!mongoose.Types.ObjectId.isValid(id)) return res.status(400).json({ status: false, message: 'Invalid id', data: null });
+        if (!mongoose.Types.ObjectId.isValid(id)) return res.status(400).json({ status: false, message: 'المعرّف غير صالح', data: null });
         const doc = await Purchase.findOne({ _id: id, customerId: req.customerId }).lean();
-        if (!doc) return res.status(404).json({ status: false, message: 'Purchase not found', data: null });
+        if (!doc) return res.status(404).json({ status: false, message: 'عملية الشراء غير موجودة', data: null });
         await PurchaseBackup.create({ ...doc, originalId: doc._id });
         await Purchase.findByIdAndDelete(id);
         await AuditLog.create({
@@ -161,7 +161,7 @@ exports.remove = async (req, res) => {
             purchaseId: id,
             changes: { deleted: doc }
         });
-        res.status(200).json({ status: true, message: 'Purchase deleted', data: null });
+        res.status(200).json({ status: true, message: 'تم حذف عملية الشراء', data: null });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message, data: null });
     }

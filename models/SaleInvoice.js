@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { round2 } = require('../utils/money');
 
 const saleInvoiceSchema = new mongoose.Schema({
     customerId: {
@@ -14,6 +15,10 @@ const saleInvoiceSchema = new mongoose.Schema({
     totalCost: { type: Number, required: true, min: 0, default: 0 }, // إجمالي تكلفة الفاتورة (COGS) الثابت عند الإنشاء
     total: { type: Number, required: true },
     paidAmount: { type: Number, default: 0, min: 0 },
+    // الكمية المرتجعة من هذا السطر (لا تتعدى الكمية المباعة)
+    returnedQuantity: { type: Number, default: 0, min: 0 },
+    // قيمة المرتجعات على هذا السطر (سعر البيع × الكمية المرتجعة)
+    returnedAmount: { type: Number, default: 0, min: 0 },
     paymentStatus: {
         type: String,
         enum: ['paid', 'partial', 'unpaid'],
@@ -42,5 +47,20 @@ const saleInvoiceSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 saleInvoiceSchema.index({ customerId: 1, createdAt: -1 });
+
+// إجمالي السطر بعد خصم المرتجعات
+saleInvoiceSchema.virtual('netTotal').get(function () {
+    return round2(Number(this.total || 0) - Number(this.returnedAmount || 0));
+});
+
+// المتبقي على السطر = الإجمالي - المدفوع - المرتجع
+saleInvoiceSchema.virtual('remainingAmount').get(function () {
+    return round2(
+        Number(this.total || 0) - Number(this.paidAmount || 0) - Number(this.returnedAmount || 0)
+    );
+});
+
+saleInvoiceSchema.set('toJSON', { virtuals: true });
+saleInvoiceSchema.set('toObject', { virtuals: true });
 
 module.exports = mongoose.model('SaleInvoice', saleInvoiceSchema);

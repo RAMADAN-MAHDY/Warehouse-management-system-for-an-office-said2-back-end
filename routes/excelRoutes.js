@@ -13,7 +13,7 @@ router.get('/', protect, tenantMiddleware, async (req, res) => {
         
         res.status(200).json({ 
             status: true, 
-            message: 'Files fetched', 
+            message: 'تم جلب الملفات', 
             data: files 
         });
     } catch (error) {
@@ -30,7 +30,7 @@ router.get('/:id/download', protect, tenantMiddleware, async (req, res) => {
         });
 
         if (!file) {
-            return res.status(404).json({ status: false, message: 'File not found' });
+            return res.status(404).json({ status: false, message: 'الملف غير موجود' });
         }
 
         const fileName = `report-${file.createdAt.toISOString().split('T')[0]}.xlsx`;
@@ -53,10 +53,10 @@ router.delete('/:id', protect, tenantMiddleware, async (req, res) => {
         });
 
         if (!file) {
-            return res.status(404).json({ status: false, message: 'File not found' });
+            return res.status(404).json({ status: false, message: 'الملف غير موجود' });
         }
 
-        res.status(200).json({ status: true, message: 'File deleted successfully' });
+        res.status(200).json({ status: true, message: 'تم حذف الملف' });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message });
     }

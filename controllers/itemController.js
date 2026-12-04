@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Item = require('../models/Item');
+const { round2 } = require('../utils/money');
 const Purchase = require('../models/Purchase');
 const exportExcel = require('../utils/exportExcel');
 const Expense = require('../models/Expense');
@@ -8,12 +9,12 @@ const Expense = require('../models/Expense');
 exports.deleteItem = async (req, res) => {
     try {
         if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-            return res.status(400).json({ status: false, message: 'Invalid item id', data: null });
+            return res.status(400).json({ status: false, message: 'الصنف المختار غير صالح', data: null });
         }
         // تأكد من أن العنصر ينتمي لنفس العميل
         const item = await Item.findOneAndDelete({ _id: req.params.id, customerId: req.customerId });
-        if (!item) return res.status(404).json({ status: false, message: 'Item not found', data: null });
-        res.status(200).json({ status: true, message: 'Item deleted', data: null });
+        if (!item) return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
+        res.status(200).json({ status: true, message: 'تم حذف الصنف', data: null });
     } catch (error) {
         console.error('Delete Item Error:', error);
         res.status(500).json({ status: false, message: error.message, data: null });
@@ -44,7 +45,7 @@ exports.getAllItems = async (req, res) => {
 
         res.status(200).json({
             status: true,
-            message: 'Items fetched',
+            message: 'تم جلب الأصناف',
             data: items,
             totalInventoryValue,
             pagination: {
@@ -121,7 +122,7 @@ exports.getLowStockItems = async (req, res) => {
 
         return res.status(200).json({
             status: true,
-            message: 'Low stock items',
+            message: 'أصناف منخفضة المخزون',
             data,
             pagination: {
                 total,
@@ -146,7 +147,7 @@ exports.searchItems = async (req, res) => {
                 { customer: { $regex: q, $options: 'i' } },
             ],
         }).lean();
-        res.status(200).json({ status: true, message: 'Search results', data: items });
+        res.status(200).json({ status: true, message: 'نتائج البحث', data: items });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -160,15 +161,15 @@ exports.addItem = async (req, res) => {
             modelNumber,
             name,
             quantity,
-            price,
-            costPrice: costPrice || 0,
+            price: round2(price),
+            costPrice: round2(costPrice || 0),
             customer,
             minQuantity: minQuantity ?? 5,
             category: category || undefined,
             customerId: req.customerId
         });
         const fullItem = await Item.findById(item._id).lean();
-        res.status(201).json({ status: true, message: 'Item added', data: fullItem });
+        res.status(201).json({ status: true, message: 'تم إضافة الصنف بنجاح', data: fullItem });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -181,9 +182,9 @@ exports.updateItem = async (req, res) => {
         if (modelNumber !== undefined) updateFields.modelNumber = modelNumber;
         if (name !== undefined) updateFields.name = name;
         if (quantity !== undefined) updateFields.quantity = quantity;
-        if (price !== undefined) updateFields.price = price;
+        if (price !== undefined) updateFields.price = round2(price);
         if (customer !== undefined) updateFields.customer = customer;
-        if (costPrice !== undefined) updateFields.costPrice = costPrice;
+        if (costPrice !== undefined) updateFields.costPrice = round2(costPrice);
         if (minQuantity !== undefined) updateFields.minQuantity = minQuantity;
         if (category !== undefined) updateFields.category = category || undefined;
         // التحقق من ملكية العنصر وتحديثه
@@ -192,8 +193,8 @@ exports.updateItem = async (req, res) => {
             updateFields,
             { new: true }
         );
-        if (!item) return res.status(404).json({ status: false, message: 'Item not found', data: null });
-        res.status(200).json({ status: true, message: 'Item updated', data: item });
+        if (!item) return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
+        res.status(200).json({ status: true, message: 'تم تحديث الصنف بنجاح', data: item });
     } catch (error) {
         console.error('Update Item Error:', error);
         res.status(500).json({ status: false, message: error.message, data: null });
@@ -306,8 +307,8 @@ exports.updateExpense = async (req, res) => {
             { description, amount },
             { new: true }
         );
-        if (!expense) return res.status(404).json({ status: false, message: 'Expense not found', data: null });
-        res.status(200).json({ status: true, message: 'Expense updated', data: expense });
+        if (!expense) return res.status(404).json({ status: false, message: 'المصروف غير موجود', data: null });
+        res.status(200).json({ status: true, message: 'تم تحديث المصروف', data: expense });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -316,8 +317,8 @@ exports.updateExpense = async (req, res) => {
 exports.deleteExpense = async (req, res) => {
     try {
         const expense = await Expense.findOneAndDelete({ _id: req.params.id, customerId: req.customerId });
-        if (!expense) return res.status(404).json({ status: false, message: 'Expense not found', data: null });
-        res.status(200).json({ status: true, message: 'Expense deleted', data: null });
+        if (!expense) return res.status(404).json({ status: false, message: 'المصروف غير موجود', data: null });
+        res.status(200).json({ status: true, message: 'تم حذف المصروف', data: null });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -328,7 +329,7 @@ exports.getItemMovements = async (req, res) => {
         const { id } = req.params;
         const { page = 1, limit = 20, from, to } = req.query;
         if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'Invalid item id', data: null });
+            return res.status(400).json({ status: false, message: 'الصنف المختار غير صالح', data: null });
         }
 
         const item = await Item.findOne({ _id: id, customerId: req.customerId }).lean();

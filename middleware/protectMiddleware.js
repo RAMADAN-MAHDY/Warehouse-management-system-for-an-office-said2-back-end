@@ -11,7 +11,7 @@ const protectMiddleware = async (req, res, next) => {
     }
 
     if (!token) {
-        return res.status(401).json({ status: false, message: 'Not authorized, no token', data: null });
+        return res.status(401).json({ status: false, message: 'يجب تسجيل الدخول أولاً', data: null });
     }
 
     try {
@@ -27,7 +27,7 @@ const protectMiddleware = async (req, res, next) => {
         req.customerId = req.user.customerId;
         next();
     } catch (error) {
-        return res.status(401).json({ status: false, message: 'Not authorized, token failed', data: null });
+        return res.status(401).json({ status: false, message: 'انتهت الجلسة، يرجى تسجيل الدخول من جديد', data: null });
     }
 };
 

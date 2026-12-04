@@ -7,6 +7,7 @@ const StockMovement = require('../models/StockMovement');
 const PurchaseInvoice = require('../models/PurchaseInvoice');
 const Client = require('../models/Client');
 const Supplier = require('../models/Supplier');
+const { round2 } = require('../utils/money');
 
 const parsePositiveInt = (value, defaultValue, maxValue) => {
     const parsed = parseInt(value, 10);
@@ -43,7 +44,15 @@ exports.getSummary = async (req, res) => {
             ]),
             SaleInvoice.aggregate([
                 { $match: { customerId: cid } },
-                { $group: { _id: null, total: { $sum: "$total" }, count: { $sum: 1 } } }
+                {
+                    $group: {
+                        _id: null,
+                        total: { $sum: '$total' },
+                        // الفاتورة المتعددة الأصناف بتتحسب فاتورة واحدة (بـ invoiceGroupId)
+                        invoices: { $addToSet: { $ifNull: ['$invoiceGroupId', { $toString: '$_id' }] } }
+                    }
+                },
+                { $project: { total: 1, count: { $size: '$invoices' } } }
             ]),
             SaleInvoice.aggregate([
                 { $match: { customerId: cid } },
@@ -63,20 +72,52 @@ exports.getSummary = async (req, res) => {
                 customerId: cid,
                 $expr: { $lt: ['$quantity', { $ifNull: ['$minQuantity', 5] }] }
             }).limit(10).lean(),
-            SaleInvoice.countDocuments({ customerId: cid, paymentStatus: 'unpaid' }),
-            SaleInvoice.countDocuments({ customerId: cid, paymentStatus: 'partial' }),
+            // حالة السداد على مستوى الفاتورة (مش السطر) وبعد خصم المرتجعات
+            SaleInvoice.aggregate([
+                { $match: { customerId: cid } },
+                {
+                    $group: {
+                        _id: { $ifNull: ['$invoiceGroupId', { $toString: '$_id' }] },
+                        total: { $sum: '$total' },
+                        paid: { $sum: { $ifNull: ['$paidAmount', 0] } },
+                        returned: { $sum: { $ifNull: ['$returnedAmount', 0] } }
+                    }
+                },
+                {
+                    $group: {
+                        _id: null,
+                        unpaid: { $sum: { $cond: [{ $lte: ['$paid', 0] }, 1, 0] } },
+                        partial: {
+                            $sum: {
+                                $cond: [
+                                    {
+                                        $and: [
+                                            { $gt: ['$paid', 0] },
+                                            { $lt: [{ $add: ['$paid', 0.005] }, { $subtract: ['$total', '$returned'] }] }
+                                        ]
+                                    },
+                                    1,
+                                    0
+                                ]
+                            }
+                        }
+                    }
+                }
+            ]),
             Client.findOne({ customerId: cid, balance: { $gt: 0 } }).sort({ balance: -1 }).lean()
         ]);
 
-        const totalExpenses = expensesList.reduce((sum, e) => sum + e.amount, 0);
-        const grossSales = totalSalesAgg[0]?.total || 0;
-        const grossCOGS = totalCOGSAgg[0]?.total || 0;
-        const totalReturns = totalReturnsAgg[0]?.total || 0;
-        const returnsCOGS = totalReturnsCOGSAgg[0]?.total || 0;
-        const totalSales = grossSales - totalReturns;
-        const totalCOGS = grossCOGS - returnsCOGS;
-        const totalPurchaseInvoices = totalPurchaseInvoicesAgg[0]?.total || 0;
-        const netProfit = totalSales - totalCOGS - totalExpenses;
+        const totalExpenses = round2(expensesList.reduce((sum, e) => sum + e.amount, 0));
+        const grossSales = round2(totalSalesAgg[0]?.total || 0);
+        const grossCOGS = round2(totalCOGSAgg[0]?.total || 0);
+        const totalReturns = round2(totalReturnsAgg[0]?.total || 0);
+        const returnsCOGS = round2(totalReturnsCOGSAgg[0]?.total || 0);
+        const totalSales = round2(grossSales - totalReturns);
+        const totalCOGS = round2(grossCOGS - returnsCOGS);
+        const totalPurchaseInvoices = round2(totalPurchaseInvoicesAgg[0]?.total || 0);
+        const netProfit = round2(totalSales - totalCOGS - totalExpenses);
+        const unpaidInvoices = unpaidInvoicesCount[0]?.unpaid || 0;
+        const partiallyPaidInvoices = unpaidInvoicesCount[0]?.partial || 0;
 
         res.json({
             status: true,
@@ -99,8 +140,8 @@ exports.getSummary = async (req, res) => {
                     purchasesCount: totalPurchaseInvoicesAgg[0]?.count || 0,
                     totalExpenses,
                     netProfit,
-                    unpaidInvoicesCount,
-                    partiallyPaidCount
+                    unpaidInvoicesCount: unpaidInvoices,
+                    partiallyPaidCount: partiallyPaidInvoices
                 },
                 topDebtorClient: topDebtorClient ? {
                     _id: topDebtorClient._id,
@@ -308,9 +349,10 @@ exports.getDailySummary = async (req, res) => {
         const cid = req.customerId;
         const days = Math.min(90, Math.max(1, parseInt(req.query.days) || 7));
 
+        // نستخدم نفس أساس التجميع (UTC) عشان مفاتيح الأيام تطابق اللي Mongo بيرجعه
         const startDate = new Date();
-        startDate.setDate(startDate.getDate() - days + 1);
-        startDate.setHours(0, 0, 0, 0);
+        startDate.setUTCHours(0, 0, 0, 0);
+        startDate.setUTCDate(startDate.getUTCDate() - days + 1);
 
         const [salesByDay, returnsByDay, expensesByDay] = await Promise.all([
             SaleInvoice.aggregate([
@@ -320,9 +362,11 @@ exports.getDailySummary = async (req, res) => {
                         _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
                         sales: { $sum: '$total' },
                         cogs: { $sum: { $ifNull: ['$totalCost', { $multiply: ['$quantity', '$costPrice'] }] } },
-                        count: { $sum: 1 }
+                        // الفاتورة المتعددة الأصناف = فاتورة واحدة
+                        invoiceIds: { $addToSet: { $ifNull: ['$invoiceGroupId', { $toString: '$_id' }] } }
                     }
                 },
+                { $project: { sales: 1, cogs: 1, count: { $size: '$invoiceIds' } } },
                 { $sort: { _id: 1 } }
             ]),
             Return.aggregate([
@@ -360,7 +404,7 @@ exports.getDailySummary = async (req, res) => {
         const result = [];
         for (let i = 0; i < days; i++) {
             const d = new Date(startDate);
-            d.setDate(startDate.getDate() + i);
+            d.setUTCDate(startDate.getUTCDate() + i);
             const dateStr = d.toISOString().slice(0, 10);
             const dayData = salesByDay.find(s => s._id === dateStr);
             const dayReturns = returnsMap[dateStr] || 0;
@@ -370,11 +414,11 @@ exports.getDailySummary = async (req, res) => {
             const netCogs = (dayData?.cogs || 0) - (returnsCostMap[dateStr] || 0);
             result.push({
                 date: dateStr,
-                sales: parseFloat(netSales.toFixed(2)),
-                cogs: parseFloat(netCogs.toFixed(2)),
-                returns: parseFloat(dayReturns.toFixed(2)),
-                expenses: parseFloat(dayExpenses.toFixed(2)),
-                profit: parseFloat((netSales - netCogs - dayExpenses).toFixed(2)),
+                sales: round2(netSales),
+                cogs: round2(netCogs),
+                returns: round2(dayReturns),
+                expenses: round2(dayExpenses),
+                profit: round2(netSales - netCogs - dayExpenses),
                 count: dayData?.count || 0
             });
         }
@@ -400,7 +444,7 @@ exports.getStockMovements = async (req, res) => {
         const filter = { customerId: cid };
         if (itemId) {
             if (!mongoose.Types.ObjectId.isValid(itemId)) {
-                return res.status(400).json({ status: false, message: 'Invalid itemId', data: null });
+                return res.status(400).json({ status: false, message: 'الصنف المختار غير صالح', data: null });
             }
             filter.itemId = itemId;
         }

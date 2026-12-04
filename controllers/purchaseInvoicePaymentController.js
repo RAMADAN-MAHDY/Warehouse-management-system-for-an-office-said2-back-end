@@ -14,7 +14,7 @@ exports.addPayment = async (req, res) => {
 
         if (!mongoose.Types.ObjectId.isValid(invoiceId)) {
             await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'Invalid invoice ID', data: null });
+            return res.status(400).json({ status: false, message: 'رقم الفاتورة غير صالح', data: null });
         }
 
         // Fetch invoice with tenant isolation
@@ -25,13 +25,13 @@ exports.addPayment = async (req, res) => {
 
         if (!invoice) {
             await session.abortTransaction();
-            return res.status(404).json({ status: false, message: 'Purchase invoice not found', data: null });
+            return res.status(404).json({ status: false, message: 'فاتورة الشراء غير موجودة', data: null });
         }
 
         // Check if invoice is cancelled
         if (invoice.status === 'cancelled') {
             await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'Cannot add payment to cancelled invoice', data: null });
+            return res.status(400).json({ status: false, message: 'لا يمكن إضافة دفعة لفاتورة ملغاة', data: null });
         }
 
         // Calculate remaining debt
@@ -87,7 +87,7 @@ exports.addPayment = async (req, res) => {
         
         return res.status(201).json({
             status: true,
-            message: 'Payment added successfully',
+            message: 'تم إضافة الدفعة',
             data: {
                 payment: createdPayment,
                 invoice: {
@@ -126,7 +126,7 @@ exports.addPaymentNoTx = async (req, res) => {
         const { amount, method = 'cash', referenceNumber, note, date } = req.body;
 
         if (!mongoose.Types.ObjectId.isValid(invoiceId)) {
-            return res.status(400).json({ status: false, message: 'Invalid invoice ID', data: null });
+            return res.status(400).json({ status: false, message: 'رقم الفاتورة غير صالح', data: null });
         }
 
         const invoice = await PurchaseInvoice.findOne({
@@ -135,11 +135,11 @@ exports.addPaymentNoTx = async (req, res) => {
         });
 
         if (!invoice) {
-            return res.status(404).json({ status: false, message: 'Purchase invoice not found', data: null });
+            return res.status(404).json({ status: false, message: 'فاتورة الشراء غير موجودة', data: null });
         }
 
         if (invoice.status === 'cancelled') {
-            return res.status(400).json({ status: false, message: 'Cannot add payment to cancelled invoice', data: null });
+            return res.status(400).json({ status: false, message: 'لا يمكن إضافة دفعة لفاتورة ملغاة', data: null });
         }
 
         const remainingDebt = Number(invoice.grandTotal) - Number(invoice.paidAmount);
@@ -176,7 +176,7 @@ exports.addPaymentNoTx = async (req, res) => {
 
         return res.status(201).json({
             status: true,
-            message: 'Payment added successfully',
+            message: 'تم إضافة الدفعة',
             data: {
                 payment: createdPayment,
                 invoice: {
@@ -196,7 +196,7 @@ exports.listPayments = async (req, res) => {
         const { id: invoiceId } = req.params;
 
         if (!mongoose.Types.ObjectId.isValid(invoiceId)) {
-            return res.status(400).json({ status: false, message: 'Invalid invoice ID', data: null });
+            return res.status(400).json({ status: false, message: 'رقم الفاتورة غير صالح', data: null });
         }
 
         // Verify invoice belongs to this tenant
@@ -206,7 +206,7 @@ exports.listPayments = async (req, res) => {
         }).lean();
 
         if (!invoice) {
-            return res.status(404).json({ status: false, message: 'Purchase invoice not found', data: null });
+            return res.status(404).json({ status: false, message: 'فاتورة الشراء غير موجودة', data: null });
         }
 
         const payments = await PurchaseInvoicePayment.find({
@@ -221,7 +221,7 @@ exports.listPayments = async (req, res) => {
 
         return res.status(200).json({
             status: true,
-            message: 'Payments retrieved successfully',
+            message: 'تم جلب الدفعات',
             data: payments
         });
     } catch (error) {
@@ -238,12 +238,12 @@ exports.voidPayment = async (req, res) => {
 
         if (!mongoose.Types.ObjectId.isValid(invoiceId)) {
             await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'Invalid invoice ID', data: null });
+            return res.status(400).json({ status: false, message: 'رقم الفاتورة غير صالح', data: null });
         }
 
         if (!mongoose.Types.ObjectId.isValid(paymentId)) {
             await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'Invalid payment ID', data: null });
+            return res.status(400).json({ status: false, message: 'رقم الدفعة غير صالح', data: null });
         }
 
         // Fetch invoice with tenant isolation
@@ -254,13 +254,13 @@ exports.voidPayment = async (req, res) => {
 
         if (!invoice) {
             await session.abortTransaction();
-            return res.status(404).json({ status: false, message: 'Purchase invoice not found', data: null });
+            return res.status(404).json({ status: false, message: 'فاتورة الشراء غير موجودة', data: null });
         }
 
         // Check if invoice is cancelled
         if (invoice.status === 'cancelled') {
             await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'Cannot void payment on cancelled invoice', data: null });
+            return res.status(400).json({ status: false, message: 'لا يمكن إلغاء دفعة على فاتورة ملغاة', data: null });
         }
 
         // Fetch payment with tenant and invoice isolation
@@ -272,13 +272,13 @@ exports.voidPayment = async (req, res) => {
 
         if (!payment) {
             await session.abortTransaction();
-            return res.status(404).json({ status: false, message: 'Payment not found', data: null });
+            return res.status(404).json({ status: false, message: 'الدفعة غير موجودة', data: null });
         }
 
         // Check if payment is already voided
         if (payment.status === 'voided') {
             await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'Payment is already voided', data: null });
+            return res.status(400).json({ status: false, message: 'تم إلغاء هذه الدفعة بالفعل', data: null });
         }
 
         // Reverse the payment effects
@@ -306,7 +306,7 @@ exports.voidPayment = async (req, res) => {
 
         return res.status(200).json({
             status: true,
-            message: 'Payment voided successfully',
+            message: 'تم إلغاء الدفعة',
             data: {
                 payment,
                 invoice: {
@@ -344,11 +344,11 @@ exports.voidPaymentNoTx = async (req, res) => {
         const { id: invoiceId, paymentId } = req.params;
 
         if (!mongoose.Types.ObjectId.isValid(invoiceId)) {
-            return res.status(400).json({ status: false, message: 'Invalid invoice ID', data: null });
+            return res.status(400).json({ status: false, message: 'رقم الفاتورة غير صالح', data: null });
         }
 
         if (!mongoose.Types.ObjectId.isValid(paymentId)) {
-            return res.status(400).json({ status: false, message: 'Invalid payment ID', data: null });
+            return res.status(400).json({ status: false, message: 'رقم الدفعة غير صالح', data: null });
         }
 
         const invoice = await PurchaseInvoice.findOne({
@@ -357,11 +357,11 @@ exports.voidPaymentNoTx = async (req, res) => {
         });
 
         if (!invoice) {
-            return res.status(404).json({ status: false, message: 'Purchase invoice not found', data: null });
+            return res.status(404).json({ status: false, message: 'فاتورة الشراء غير موجودة', data: null });
         }
 
         if (invoice.status === 'cancelled') {
-            return res.status(400).json({ status: false, message: 'Cannot void payment on cancelled invoice', data: null });
+            return res.status(400).json({ status: false, message: 'لا يمكن إلغاء دفعة على فاتورة ملغاة', data: null });
         }
 
         const payment = await PurchaseInvoicePayment.findOne({
@@ -371,11 +371,11 @@ exports.voidPaymentNoTx = async (req, res) => {
         });
 
         if (!payment) {
-            return res.status(404).json({ status: false, message: 'Payment not found', data: null });
+            return res.status(404).json({ status: false, message: 'الدفعة غير موجودة', data: null });
         }
 
         if (payment.status === 'voided') {
-            return res.status(400).json({ status: false, message: 'Payment is already voided', data: null });
+            return res.status(400).json({ status: false, message: 'تم إلغاء هذه الدفعة بالفعل', data: null });
         }
 
         const paymentAmount = Number(payment.amount);
@@ -396,7 +396,7 @@ exports.voidPaymentNoTx = async (req, res) => {
 
         return res.status(200).json({
             status: true,
-            message: 'Payment voided successfully',
+            message: 'تم إلغاء الدفعة',
             data: {
                 payment,
                 invoice: {

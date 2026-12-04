@@ -9,7 +9,7 @@ const tenantMiddleware = (req, res, next) => {
     if (!customerId) {
         return res.status(403).json({
             status: false,
-            message: 'Access denied: No Customer ID associated with this account. Please contact support.',
+            message: 'غير مسموح: لا يوجد حساب مرتبط بهذا المستخدم، يرجى التواصل مع الدعم',
             data: null
         });
     }
