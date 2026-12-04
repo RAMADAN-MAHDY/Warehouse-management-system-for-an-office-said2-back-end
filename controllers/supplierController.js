@@ -1,4 +1,5 @@
 const Supplier = require('../models/Supplier');
+const { cleanSearch, containsRegex } = require('../utils/search');
 
 exports.listSuppliers = async (req, res) => {
     try {
@@ -6,6 +7,12 @@ exports.listSuppliers = async (req, res) => {
         const pageNum = Math.max(1, parseInt(page));
         const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
         const filter = { customerId: req.customerId };
+
+        const q = cleanSearch(req.query.search);
+        if (q) {
+            const rx = containsRegex(q);
+            filter.$or = [{ name: rx }, { phone: rx }];
+        }
 
         const [data, total] = await Promise.all([
             Supplier.find(filter)
