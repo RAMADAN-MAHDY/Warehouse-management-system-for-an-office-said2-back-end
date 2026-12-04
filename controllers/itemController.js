@@ -210,9 +210,19 @@ exports.updateItem = async (req, res) => {
     try {
         const { modelNumber, name, quantity, price, customer, costPrice, minQuantity, category } = req.body;
         const updateFields = {};
+        if (quantity !== undefined) {
+            // الكمية لا تتغير من تعديل الصنف: فقط من فاتورة شراء أو تسوية مخزون (عشان كل تغيير له حركة وسبب)
+            const current = await Item.findOne({ _id: req.params.id, customerId: req.customerId }).select('quantity').lean();
+            if (current && Number(current.quantity) !== Number(quantity)) {
+                return res.status(400).json({
+                    status: false,
+                    message: 'لا يمكن تعديل الكمية من شاشة تعديل الصنف. الكمية بتتغير من فاتورة شراء أو من تسوية المخزون، عشان كل تغيير يتسجل له حركة وسبب.',
+                    data: null
+                });
+            }
+        }
         if (modelNumber !== undefined) updateFields.modelNumber = modelNumber;
         if (name !== undefined) updateFields.name = name;
-        if (quantity !== undefined) updateFields.quantity = quantity;
         if (price !== undefined) updateFields.price = round2(price);
         if (customer !== undefined) updateFields.customer = customer;
         if (costPrice !== undefined) updateFields.costPrice = round2(costPrice);
