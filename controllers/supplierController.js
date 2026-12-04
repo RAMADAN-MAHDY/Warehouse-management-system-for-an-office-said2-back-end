@@ -1,4 +1,7 @@
+const mongoose = require('mongoose');
 const Supplier = require('../models/Supplier');
+const PurchaseInvoice = require('../models/PurchaseInvoice');
+const PurchaseInvoicePayment = require('../models/PurchaseInvoicePayment');
 const { cleanSearch, containsRegex } = require('../utils/search');
 
 exports.listSuppliers = async (req, res) => {
@@ -101,10 +104,28 @@ exports.updateSupplier = async (req, res) => {
 exports.deleteSupplier = async (req, res) => {
     try {
         const { id } = req.params;
-        const doc = await Supplier.findOneAndDelete({ _id: id, customerId: req.customerId });
-        if (!doc) {
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ status: false, message: 'المورد المختار غير صالح', data: null });
+        }
+        const supplier = await Supplier.findOne({ _id: id, customerId: req.customerId }).lean();
+        if (!supplier) {
             return res.status(404).json({ status: false, message: 'المورد غير موجود', data: null });
         }
+
+        // مورد عليه فواتير أو دفعات أو رصيد مايتحذفش نهائيًا
+        const [hasInvoices, hasPayments] = await Promise.all([
+            PurchaseInvoice.exists({ customerId: req.customerId, supplierId: supplier._id }),
+            PurchaseInvoicePayment.exists({ customerId: req.customerId, supplierId: supplier._id }),
+        ]);
+        if (hasInvoices || hasPayments || Number(supplier.balance || 0) !== 0) {
+            return res.status(409).json({
+                status: false,
+                message: 'لا يمكن حذف المورد لأن عليه فواتير شراء أو دفعات أو رصيد. المورد اللي عليه حركة بيفضل محفوظ عشان فواتيره تفضل سليمة.',
+                data: null
+            });
+        }
+
+        await Supplier.deleteOne({ _id: supplier._id, customerId: req.customerId });
         res.status(200).json({ status: true, message: 'تم حذف المورد', data: null });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message, data: null });

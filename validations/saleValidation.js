@@ -9,8 +9,9 @@ const saleSchema = Joi.object({
         'string.empty': 'Item name is required',
         'string.max': 'Item name cannot exceed 200 characters'
     }),
-    quantity: Joi.number().min(0).max(1000000).required().messages({
+    quantity: Joi.number().greater(0).max(1000000).required().messages({
         'number.base': 'Quantity must be a number',
+        'number.greater': 'الكمية يجب أن تكون أكبر من صفر',
         'number.min': 'Quantity cannot be negative',
         'number.max': 'Quantity cannot exceed 1,000,000'
     }),

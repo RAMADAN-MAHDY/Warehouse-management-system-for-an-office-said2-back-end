@@ -4,6 +4,10 @@ const { round2 } = require('../utils/money');
 const Purchase = require('../models/Purchase');
 const exportExcel = require('../utils/exportExcel');
 const Expense = require('../models/Expense');
+const SaleInvoice = require('../models/SaleInvoice');
+const PurchaseInvoice = require('../models/PurchaseInvoice');
+const StockMovement = require('../models/StockMovement');
+const Return = require('../models/Return');
 const { cleanSearch, containsRegex } = require('../utils/search');
 
 // حذف عنصر من قاعدة البيانات
@@ -13,8 +17,25 @@ exports.deleteItem = async (req, res) => {
             return res.status(400).json({ status: false, message: 'الصنف المختار غير صالح', data: null });
         }
         // تأكد من أن العنصر ينتمي لنفس العميل
-        const item = await Item.findOneAndDelete({ _id: req.params.id, customerId: req.customerId });
-        if (!item) return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
+        const existing = await Item.findOne({ _id: req.params.id, customerId: req.customerId }).lean();
+        if (!existing) return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
+
+        // صنف عليه حركة (بيع، شراء، مرتجع، حركة مخزون) مايتحذفش نهائيًا عشان الفواتير ماتتعلقش في الهوا
+        const [hasSales, hasPurchases, hasReturns, hasMovements] = await Promise.all([
+            SaleInvoice.exists({ customerId: req.customerId, modelNumber: existing.modelNumber }),
+            PurchaseInvoice.exists({ customerId: req.customerId, 'items.itemId': existing._id }),
+            Return.exists({ customerId: req.customerId, itemId: existing._id }),
+            StockMovement.exists({ customerId: req.customerId, itemId: existing._id }),
+        ]);
+        if (hasSales || hasPurchases || hasReturns || hasMovements) {
+            return res.status(409).json({
+                status: false,
+                message: 'لا يمكن حذف الصنف لأن عليه حركة (فواتير بيع أو شراء أو مرتجعات أو حركات مخزون). الصنف اللي عليه حركة بيفضل محفوظ عشان سجلاتك تفضل سليمة.',
+                data: null
+            });
+        }
+
+        await Item.deleteOne({ _id: existing._id, customerId: req.customerId });
         res.status(200).json({ status: true, message: 'تم حذف الصنف', data: null });
     } catch (error) {
         console.error('Delete Item Error:', error);

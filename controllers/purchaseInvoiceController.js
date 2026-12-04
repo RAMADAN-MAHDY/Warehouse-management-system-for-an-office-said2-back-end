@@ -468,218 +468,192 @@ exports.cancelPurchaseInvoice = async (req, res) => {
     }
 };
 
-exports.updatePurchaseInvoice = async (req, res) => {
-    const session = await mongoose.startSession();
-    const runWithTransaction = async () => {
-        session.startTransaction();
-        const { id } = req.params;
-        const { supplierId, date, items, tax, discount } = req.body;
+const EPS = 1e-9;
 
-        if (!mongoose.Types.ObjectId.isValid(id)) {
-            await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'المعرّف غير صالح', data: null });
-        }
+// يجمّع سطور الفاتورة حسب الصنف: الكمية الكلية وقيمة التكلفة الكلية
+const sumByItem = (lines) => {
+    const map = new Map();
+    for (const line of lines) {
+        const key = String(line.itemId?._id || line.itemId);
+        const cur = map.get(key) || { qty: 0, value: 0 };
+        cur.qty += Number(line.qty);
+        cur.value += Number(line.qty) * Number(line.unitCost);
+        map.set(key, cur);
+    }
+    return map;
+};
 
-        const invoice = await PurchaseInvoice.findOne({ _id: id, customerId: req.customerId }).session(session);
-        if (!invoice) {
-            await session.abortTransaction();
-            return res.status(404).json({ status: false, message: 'فاتورة الشراء غير موجودة', data: null });
-        }
-        if (invoice.status === 'cancelled') {
-            await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'لا يمكن تعديل فاتورة ملغاة', data: null });
-        }
+/**
+ * منطق تعديل فاتورة الشراء (مشترك بين النسخة اللي بـ transaction واللي من غيرها).
+ * لو الأصناف اتغيرت: المخزون ومتوسط التكلفة بيتعدّلوا بفرق الكمية والقيمة، وبتتسجل حركة مخزون.
+ * بنحسب كل التغييرات ونتحقق منها الأول، وبعدين نكتب، فلو التعديل مش ممكن بيترفض كله من غير ما يتغير حاجة.
+ */
+const updatePurchaseInvoiceCore = async (req, session) => {
+    const opts = session ? { session } : {};
+    const withSession = (query) => (session ? query.session(session) : query);
+    const fail = (code, message) => ({ code, body: { status: false, message, data: null } });
 
-        let finalSupplierId = invoice.supplierId;
-        if (supplierId !== undefined) {
-            if (!mongoose.Types.ObjectId.isValid(supplierId)) {
-                await session.abortTransaction();
-                return res.status(400).json({ status: false, message: 'المورد المختار غير صالح', data: null });
+    const { id } = req.params;
+    const { supplierId, date, items, tax, discount } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) return fail(400, 'المعرّف غير صالح');
+
+    const invoice = await withSession(PurchaseInvoice.findOne({ _id: id, customerId: req.customerId }));
+    if (!invoice) return fail(404, 'فاتورة الشراء غير موجودة');
+    if (invoice.status === 'cancelled') return fail(400, 'لا يمكن تعديل فاتورة ملغاة');
+
+    let finalSupplierId = invoice.supplierId;
+    if (supplierId !== undefined) {
+        if (!mongoose.Types.ObjectId.isValid(supplierId)) return fail(400, 'المورد المختار غير صالح');
+        const supplier = await withSession(Supplier.findOne({ _id: supplierId, customerId: req.customerId }));
+        if (!supplier) return fail(404, 'المورد غير موجود');
+        if (String(supplier._id) !== String(invoice.supplierId) && Number(invoice.paidAmount) > 0) {
+            return fail(409, 'لا يمكن تغيير مورد فاتورة عليها دفعات مسددة');
+        }
+        finalSupplierId = supplier._id;
+    }
+
+    let finalItems = invoice.items;
+    let finalSubTotal = invoice.subTotal;
+    let finalGrandTotal = invoice.grandTotal;
+    const finalTax = tax ?? invoice.tax;
+    const finalDiscount = discount ?? invoice.discount;
+    if (items !== undefined) {
+        for (const line of items) {
+            if (!mongoose.Types.ObjectId.isValid(line.itemId)) return fail(400, 'الصنف المختار غير صالح');
+        }
+        const computed = computeTotals({ items, tax: finalTax, discount: finalDiscount });
+        finalItems = computed.items;
+        finalSubTotal = computed.subTotal;
+        finalGrandTotal = computed.grandTotal;
+    } else if (tax !== undefined || discount !== undefined) {
+        finalGrandTotal = finalSubTotal + Number(finalTax) - Number(finalDiscount);
+    }
+    if (finalGrandTotal < 0) return fail(400, 'إجمالي الفاتورة غير صحيح');
+
+    // 1) نحسب أثر التعديل على المخزون ونتحقق منه قبل أي كتابة
+    const stockPlan = [];
+    if (items !== undefined) {
+        const oldMap = sumByItem(invoice.items);
+        const newMap = sumByItem(finalItems);
+        const ids = new Set([...oldMap.keys(), ...newMap.keys()]);
+        for (const key of ids) {
+            const oldLine = oldMap.get(key) || { qty: 0, value: 0 };
+            const newLine = newMap.get(key) || { qty: 0, value: 0 };
+            const dQty = newLine.qty - oldLine.qty;
+            const dValue = newLine.value - oldLine.value;
+            if (Math.abs(dQty) < EPS && Math.abs(dValue) < EPS) continue;
+
+            const item = await withSession(Item.findOne({ _id: key, customerId: req.customerId }));
+            if (!item) return fail(404, 'الصنف غير موجود');
+
+            const newQuantity = Number(item.quantity) + dQty;
+            if (newQuantity < -EPS) {
+                return fail(409, `لا يمكن تعديل الفاتورة: مخزون الصنف "${item.name}" سيصبح سالباً (المتاح حالياً ${item.quantity}). بعض الكمية اتباعت بالفعل.`);
             }
-            const supplier = await Supplier.findOne({ _id: supplierId, customerId: req.customerId }).session(session);
-            if (!supplier) {
-                await session.abortTransaction();
-                return res.status(404).json({ status: false, message: 'المورد غير موجود', data: null });
-            }
-            finalSupplierId = supplierId;
-        }
-
-        let finalItems = invoice.items;
-        let finalSubTotal = invoice.subTotal;
-        let finalGrandTotal = invoice.grandTotal;
-        let finalTax = invoice.tax;
-        let finalDiscount = invoice.discount;
-        if (items !== undefined) {
-            const { items: normalizedItems, subTotal, grandTotal } = computeTotals({ 
-                items, 
-                tax: tax ?? invoice.tax, 
-                discount: discount ?? invoice.discount 
+            const newValue = Number(item.quantity) * Number(item.costPrice) + dValue;
+            const newCostPrice = newQuantity > EPS ? Math.max(0, newValue / newQuantity) : 0;
+            const lineQty = newLine.qty || oldLine.qty;
+            const lineValue = newLine.qty ? newLine.value : oldLine.value;
+            stockPlan.push({
+                item,
+                newQuantity: Math.max(0, newQuantity),
+                newCostPrice,
+                dQty,
+                unitCost: lineQty > 0 ? lineValue / lineQty : 0,
             });
-            if (grandTotal < 0) {
-                await session.abortTransaction();
-                return res.status(400).json({ status: false, message: 'إجمالي الفاتورة غير صحيح', data: null });
-            }
-            finalItems = normalizedItems;
-            finalSubTotal = subTotal;
-            finalGrandTotal = grandTotal;
-            finalTax = tax ?? invoice.tax;
-            finalDiscount = discount ?? invoice.discount;
-        } else {
-            if (tax !== undefined || discount !== undefined) {
-                finalTax = tax ?? invoice.tax;
-                finalDiscount = discount ?? invoice.discount;
-                finalSubTotal = invoice.subTotal;
-                finalGrandTotal = finalSubTotal + Number(finalTax) - Number(finalDiscount);
-                if (finalGrandTotal < 0) {
-                    await session.abortTransaction();
-                    return res.status(400).json({ status: false, message: 'إجمالي الفاتورة غير صحيح', data: null });
-                }
-            }
         }
+    }
 
-        const paymentStatus = computePaymentStatus(finalGrandTotal, invoice.paidAmount);
-
-        const oldRemainingDebt = Number(invoice.grandTotal) - Number(invoice.paidAmount);
-        const newRemainingDebt = finalGrandTotal - Number(invoice.paidAmount);
-        const debtDelta = newRemainingDebt - oldRemainingDebt;
-        if (debtDelta !== 0) {
-            await Supplier.updateOne(
-                { _id: invoice.supplierId, customerId: req.customerId },
-                { $inc: { balance: debtDelta } },
-                { session }
+    // 2) كتابة التغييرات
+    for (const step of stockPlan) {
+        step.item.quantity = step.newQuantity;
+        step.item.costPrice = step.newCostPrice;
+        await step.item.save(opts);
+        if (Math.abs(step.dQty) >= EPS) {
+            await StockMovement.create(
+                [
+                    {
+                        customerId: req.customerId,
+                        itemId: step.item._id,
+                        qty: Math.abs(step.dQty),
+                        direction: step.dQty > 0 ? 'IN' : 'OUT',
+                        reason: 'PURCHASE_EDIT',
+                        referenceType: 'PURCHASE_INVOICE',
+                        referenceId: invoice._id,
+                        unitCost: step.unitCost,
+                        date: new Date(),
+                    },
+                ],
+                opts
             );
         }
+    }
 
-        invoice.supplierId = finalSupplierId;
-        invoice.date = date ? new Date(date) : invoice.date;
-        invoice.items = finalItems.map((it) => ({
-            itemId: it.itemId,
-            qty: it.qty,
-            unitCost: it.unitCost,
-            lineTotal: it.lineTotal,
-        }));
-        invoice.subTotal = finalSubTotal;
-        invoice.tax = finalTax;
-        invoice.discount = finalDiscount;
-        invoice.grandTotal = finalGrandTotal;
-        invoice.paymentStatus = paymentStatus;
-        await invoice.save({ session });
+    // رصيد المورد: الباقي على الفاتورة قبل وبعد التعديل (وينتقل للمورد الجديد لو اتغير)
+    const paid = Number(invoice.paidAmount);
+    const oldRemaining = Number(invoice.grandTotal) - paid;
+    const newRemaining = finalGrandTotal - paid;
+    if (String(finalSupplierId) !== String(invoice.supplierId)) {
+        if (oldRemaining !== 0) {
+            await Supplier.updateOne({ _id: invoice.supplierId, customerId: req.customerId }, { $inc: { balance: -oldRemaining } }, opts);
+        }
+        if (newRemaining !== 0) {
+            await Supplier.updateOne({ _id: finalSupplierId, customerId: req.customerId }, { $inc: { balance: newRemaining } }, opts);
+        }
+    } else if (newRemaining !== oldRemaining) {
+        await Supplier.updateOne({ _id: invoice.supplierId, customerId: req.customerId }, { $inc: { balance: newRemaining - oldRemaining } }, opts);
+    }
 
-        await session.commitTransaction();
-        return res.status(200).json({ status: true, message: 'تم تحديث فاتورة الشراء', data: invoice });
-    };
+    invoice.supplierId = finalSupplierId;
+    invoice.date = date ? new Date(date) : invoice.date;
+    invoice.items = finalItems.map((it) => ({
+        itemId: it.itemId?._id || it.itemId,
+        qty: it.qty,
+        unitCost: it.unitCost,
+        lineTotal: it.lineTotal,
+    }));
+    invoice.subTotal = finalSubTotal;
+    invoice.tax = finalTax;
+    invoice.discount = finalDiscount;
+    invoice.grandTotal = finalGrandTotal;
+    invoice.paymentStatus = computePaymentStatus(finalGrandTotal, paid);
+    await invoice.save(opts);
 
+    return { code: 200, body: { status: true, message: 'تم تحديث فاتورة الشراء', data: invoice } };
+};
+
+exports.updatePurchaseInvoice = async (req, res) => {
+    let session = null;
     try {
-        return await runWithTransaction();
+        session = await mongoose.startSession();
+        session.startTransaction();
+        const result = await updatePurchaseInvoiceCore(req, session);
+        if (result.code >= 400) {
+            await session.abortTransaction();
+            return res.status(result.code).json(result.body);
+        }
+        await session.commitTransaction();
+        return res.status(result.code).json(result.body);
     } catch (error) {
+        try {
+            if (session) await session.abortTransaction();
+        } catch (_) {}
         const msg = String(error?.message || '');
+        // قاعدة بيانات من غير replica set (زي التطوير المحلي): نكمل من غير transaction
         if (msg.includes('Transaction numbers are only allowed') || msg.includes('replica set')) {
             try {
-                session.endSession();
-            } catch (_) {}
-            return await exports.updatePurchaseInvoiceNoTx(req, res);
+                const result = await updatePurchaseInvoiceCore(req, null);
+                return res.status(result.code).json(result.body);
+            } catch (innerError) {
+                return res.status(500).json({ status: false, message: innerError.message, data: null });
+            }
         }
-        try {
-            await session.abortTransaction();
-        } catch (_) {}
         return res.status(500).json({ status: false, message: error.message, data: null });
     } finally {
         try {
-            session.endSession();
+            if (session) session.endSession();
         } catch (_) {}
-    }
-};
-
-exports.updatePurchaseInvoiceNoTx = async (req, res) => {
-    try {
-        const { id } = req.params;
-        const { supplierId, date, items, tax, discount } = req.body;
-
-        if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'المعرّف غير صالح', data: null });
-        }
-
-        const invoice = await PurchaseInvoice.findOne({ _id: id, customerId: req.customerId });
-        if (!invoice) {
-            return res.status(404).json({ status: false, message: 'فاتورة الشراء غير موجودة', data: null });
-        }
-        if (invoice.status === 'cancelled') {
-            return res.status(400).json({ status: false, message: 'لا يمكن تعديل فاتورة ملغاة', data: null });
-        }
-
-        let finalSupplierId = invoice.supplierId;
-        if (supplierId !== undefined) {
-            if (!mongoose.Types.ObjectId.isValid(supplierId)) {
-                return res.status(400).json({ status: false, message: 'المورد المختار غير صالح', data: null });
-            }
-            const supplier = await Supplier.findOne({ _id: supplierId, customerId: req.customerId });
-            if (!supplier) {
-                return res.status(404).json({ status: false, message: 'المورد غير موجود', data: null });
-            }
-            finalSupplierId = supplierId;
-        }
-
-        let finalItems = invoice.items;
-        let finalSubTotal = invoice.subTotal;
-        let finalGrandTotal = invoice.grandTotal;
-        let finalTax = invoice.tax;
-        let finalDiscount = invoice.discount;
-        if (items !== undefined) {
-            const { items: normalizedItems, subTotal, grandTotal } = computeTotals({ 
-                items, 
-                tax: tax ?? invoice.tax, 
-                discount: discount ?? invoice.discount 
-            });
-            if (grandTotal < 0) {
-                return res.status(400).json({ status: false, message: 'إجمالي الفاتورة غير صحيح', data: null });
-            }
-            finalItems = normalizedItems;
-            finalSubTotal = subTotal;
-            finalGrandTotal = grandTotal;
-            finalTax = tax ?? invoice.tax;
-            finalDiscount = discount ?? invoice.discount;
-        } else {
-            if (tax !== undefined || discount !== undefined) {
-                finalTax = tax ?? invoice.tax;
-                finalDiscount = discount ?? invoice.discount;
-                finalSubTotal = invoice.subTotal;
-                finalGrandTotal = finalSubTotal + Number(finalTax) - Number(finalDiscount);
-                if (finalGrandTotal < 0) {
-                    return res.status(400).json({ status: false, message: 'إجمالي الفاتورة غير صحيح', data: null });
-                }
-            }
-        }
-
-        const paymentStatus = computePaymentStatus(finalGrandTotal, invoice.paidAmount);
-
-        const oldRemainingDebt = Number(invoice.grandTotal) - Number(invoice.paidAmount);
-        const newRemainingDebt = finalGrandTotal - Number(invoice.paidAmount);
-        const debtDelta = newRemainingDebt - oldRemainingDebt;
-        if (debtDelta !== 0) {
-            await Supplier.updateOne(
-                { _id: invoice.supplierId, customerId: req.customerId },
-                { $inc: { balance: debtDelta } }
-            );
-        }
-
-        invoice.supplierId = finalSupplierId;
-        invoice.date = date ? new Date(date) : invoice.date;
-        invoice.items = finalItems.map((it) => ({
-            itemId: it.itemId,
-            qty: it.qty,
-            unitCost: it.unitCost,
-            lineTotal: it.lineTotal,
-        }));
-        invoice.subTotal = finalSubTotal;
-        invoice.tax = finalTax;
-        invoice.discount = finalDiscount;
-        invoice.grandTotal = finalGrandTotal;
-        invoice.paymentStatus = paymentStatus;
-        await invoice.save();
-
-        return res.status(200).json({ status: true, message: 'تم تحديث فاتورة الشراء', data: invoice });
-    } catch (error) {
-        return res.status(500).json({ status: false, message: error.message, data: null });
     }
 };
 

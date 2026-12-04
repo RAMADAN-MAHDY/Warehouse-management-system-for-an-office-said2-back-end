@@ -27,6 +27,10 @@ const isTransactionUnsupported = (error) => {
 const addReturnCore = async (req, session) => {
     const { saleInvoiceId, quantity, reason } = req.body;
 
+    if (!mongoose.Types.ObjectId.isValid(saleInvoiceId)) {
+        return { code: 400, body: { status: false, message: 'فاتورة المبيعات المختارة غير صالحة' } };
+    }
+
     // 1. Find the sale invoice
     const sale = await applySession(
         SaleInvoice.findOne({ _id: saleInvoiceId, customerId: req.customerId }),

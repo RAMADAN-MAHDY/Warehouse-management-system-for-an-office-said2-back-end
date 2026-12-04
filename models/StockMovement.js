@@ -17,7 +17,7 @@ const stockMovementSchema = new mongoose.Schema(
         direction: { type: String, enum: ['IN', 'OUT'], required: true, index: true },
         reason: {
             type: String,
-            enum: ['PURCHASE', 'SALE', 'ADJUSTMENT', 'RETURN', 'PURCHASE_CANCEL', 'OPENING_BALANCE'],
+            enum: ['PURCHASE', 'SALE', 'ADJUSTMENT', 'RETURN', 'PURCHASE_CANCEL', 'PURCHASE_EDIT', 'OPENING_BALANCE'],
             required: true,
             index: true,
         },

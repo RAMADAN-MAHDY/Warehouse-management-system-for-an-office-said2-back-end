@@ -19,7 +19,7 @@ const reportQuerySchema = Joi.object({
     lowStock: Joi.string().valid('true', 'false').optional(),
     itemId: Joi.string().optional(),
     direction: Joi.string().valid('IN', 'OUT').optional(),
-    reason: Joi.string().valid('PURCHASE', 'SALE', 'ADJUSTMENT', 'RETURN', 'PURCHASE_CANCEL', 'OPENING_BALANCE').optional()
+    reason: Joi.string().valid('PURCHASE', 'SALE', 'ADJUSTMENT', 'RETURN', 'PURCHASE_CANCEL', 'PURCHASE_EDIT', 'OPENING_BALANCE').optional()
 });
 
 module.exports = {

@@ -6,6 +6,7 @@ const StockMovement = require('../models/StockMovement');
 const Representative = require('../models/Representative');
 const Client = require('../models/Client');
 const AuditLog = require('../models/AuditLog');
+const Return = require('../models/Return');
 const { computePaymentStatus } = require('../utils/paymentStatus');
 const { round2, allocateProportional } = require('../utils/money');
 const { cleanSearch, containsRegex } = require('../utils/search');
@@ -34,6 +35,15 @@ const formatGroupId = () => {
     const ss = String(now.getSeconds()).padStart(2, '0');
     const rand = Math.random().toString(16).slice(2, 6).toUpperCase();
     return `SG-${yyyy}${mm}${dd}-${hh}${mi}${ss}-${rand}`;
+};
+
+const SALE_HAS_RETURNS_MESSAGE = 'لا يمكن حذف فاتورة عليها مرتجعات. احذف المرتجعات الأول وبعدين احذف الفاتورة.';
+
+// الفاتورة عليها مرتجعات؟ (حذفها كان بيرجّع المخزون مرتين ويسيب المرتجع معلق)
+const saleHasReturns = async (sale, customerId, session) => {
+    if (Number(sale.returnedAmount || 0) > 0) return true;
+    const query = Return.exists({ customerId, saleInvoiceId: sale._id });
+    return Boolean(await (session ? query.session(session) : query));
 };
 
 exports.exportSalesToExcel = async (req, res) => {
@@ -791,6 +801,11 @@ exports.deleteSaleInvoice = async (req, res) => {
         const sale = await SaleInvoice.findOne({ _id: id, customerId: req.customerId }).session(session);
         if (!sale) return res.status(404).json({ status: false, message: 'الفاتورة غير موجودة' });
 
+        if (await saleHasReturns(sale, req.customerId, session)) {
+            await session.abortTransaction();
+            return res.status(409).json({ status: false, message: SALE_HAS_RETURNS_MESSAGE });
+        }
+
         const item = await Item.findOne({ modelNumber: sale.modelNumber, customerId: req.customerId }).session(session);
         if (item) {
             item.quantity += Number(sale.quantity);
@@ -855,6 +870,10 @@ exports.deleteSaleInvoiceNoTx = async (req, res) => {
         const sale = await SaleInvoice.findOne({ _id: id, customerId: req.customerId });
         if (!sale) return res.status(404).json({ status: false, message: 'الفاتورة غير موجودة' });
 
+        if (await saleHasReturns(sale, req.customerId, null)) {
+            return res.status(409).json({ status: false, message: SALE_HAS_RETURNS_MESSAGE });
+        }
+
         const item = await Item.findOne({ modelNumber: sale.modelNumber, customerId: req.customerId });
         if (item) {
             item.quantity += Number(sale.quantity);
@@ -891,9 +910,14 @@ exports.deleteSaleInvoiceNoTx = async (req, res) => {
 exports.bulkDeleteSaleInvoices = async (req, res) => {
     try {
         const { ids } = req.body;
+        const skipped = [];
 
         for (const id of ids) {
             const sale = await SaleInvoice.findOne({ _id: id, customerId: req.customerId });
+            if (sale && (await saleHasReturns(sale, req.customerId, null))) {
+                skipped.push({ id, reason: SALE_HAS_RETURNS_MESSAGE });
+                continue;
+            }
             if (sale) {
                 const item = await Item.findOne({ modelNumber: sale.modelNumber, customerId: req.customerId });
                 if (item) {
@@ -924,7 +948,10 @@ exports.bulkDeleteSaleInvoices = async (req, res) => {
             }
         }
 
-        res.json({ status: true, message: 'تم حذف الفواتير المحددة بنجاح!' });
+        const message = skipped.length
+            ? `تم حذف ${ids.length - skipped.length} فاتورة، وتم تخطي ${skipped.length} لأن عليها مرتجعات`
+            : 'تم حذف الفواتير المحددة بنجاح!';
+        res.json({ status: true, message, skipped });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message });
     }
