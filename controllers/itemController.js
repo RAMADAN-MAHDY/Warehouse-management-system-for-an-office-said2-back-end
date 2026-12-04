@@ -4,6 +4,7 @@ const { round2 } = require('../utils/money');
 const Purchase = require('../models/Purchase');
 const exportExcel = require('../utils/exportExcel');
 const Expense = require('../models/Expense');
+const { cleanSearch, containsRegex } = require('../utils/search');
 
 // حذف عنصر من قاعدة البيانات
 exports.deleteItem = async (req, res) => {
@@ -27,12 +28,21 @@ exports.getAllItems = async (req, res) => {
         if (lowStock === 'true') {
             return exports.getLowStockItems(req, res);
         }
-        const skip = (parseInt(page) - 1) * parseInt(limit);
-        const filter = { customerId: req.customerId };
+        const pageNum = Math.max(1, parseInt(page) || 1);
+        const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 10));
+        const skip = (pageNum - 1) * limitNum;
+        const baseFilter = { customerId: req.customerId };
+        const filter = { ...baseFilter };
+
+        const q = cleanSearch(req.query.search);
+        if (q) {
+            const rx = containsRegex(q);
+            filter.$or = [{ name: rx }, { modelNumber: rx }];
+        }
 
         const total = await Item.countDocuments(filter);
         const stats = await Item.aggregate([
-            { $match: filter },
+            { $match: baseFilter },
             { $group: { _id: null, totalValue: { $sum: { $multiply: ["$price", "$quantity"] } } } }
         ]);
         const totalInventoryValue = stats[0]?.totalValue || 0;
@@ -40,7 +50,7 @@ exports.getAllItems = async (req, res) => {
         const items = await Item.find(filter)
             .sort({ createdAt: -1 })
             .skip(skip)
-            .limit(parseInt(limit))
+            .limit(limitNum)
             .lean();
 
         res.status(200).json({
@@ -50,9 +60,9 @@ exports.getAllItems = async (req, res) => {
             totalInventoryValue,
             pagination: {
                 total,
-                page: parseInt(page),
-                limit: parseInt(limit),
-                totalPages: Math.ceil(total / parseInt(limit))
+                page: pageNum,
+                limit: limitNum,
+                totalPages: Math.ceil(total / limitNum) || 1
             }
         });
     } catch (error) {
