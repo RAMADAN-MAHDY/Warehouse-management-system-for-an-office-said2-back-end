@@ -3,96 +3,121 @@ const SaleInvoice = require('../models/SaleInvoice');
 const Item = require('../models/Item');
 const StockMovement = require('../models/StockMovement');
 const AuditLog = require('../models/AuditLog');
+const Client = require('../models/Client');
+const { computePaymentStatus } = require('../utils/paymentStatus');
+const { round2 } = require('../utils/money');
 const mongoose = require('mongoose');
 
+// Mongoose: تمرير session اختياري (لو مفيش transaction شغالة بنكمل من غيرها)
+const withSession = (session) => (session ? { session } : {});
+const applySession = (query, session) => (session ? query.session(session) : query);
+
+const isTransactionUnsupported = (error) => {
+    const msg = String(error?.message || '');
+    return (
+        msg.includes('Transaction numbers are only allowed') ||
+        msg.includes('replica set') ||
+        msg.includes('Transaction') && msg.includes('not supported')
+    );
+};
+
 /**
- * @desc    Create a new return from a sale invoice
- * @route   POST /api/returns
- * @access  Private (Admin/Editor)
+ * منطق إضافة المرتجع (مشترك بين النسخة اللي بـ transaction واللي من غيرها)
  */
-exports.addReturn = async (req, res) => {
-    const session = await mongoose.startSession();
-    try {
-        session.startTransaction();
+const addReturnCore = async (req, session) => {
+    const { saleInvoiceId, quantity, reason } = req.body;
 
-        const { saleInvoiceId, quantity, reason } = req.body;
+    // 1. Find the sale invoice
+    const sale = await applySession(
+        SaleInvoice.findOne({ _id: saleInvoiceId, customerId: req.customerId }),
+        session
+    );
+    if (!sale) {
+        return { code: 404, body: { status: false, message: 'فاتورة المبيعات غير موجودة' } };
+    }
 
-        // 1. Find the sale invoice
-        const sale = await SaleInvoice.findOne({ _id: saleInvoiceId, customerId: req.customerId }).session(session);
-        if (!sale) {
-            await session.abortTransaction();
-            return res.status(404).json({ status: false, message: 'فاتورة المبيعات غير موجودة' });
-        }
+    // 2. Validate quantity (cannot return more than sold - cumulative)
+    const qty = Number(quantity);
+    if (!Number.isFinite(qty) || qty <= 0) {
+        return { code: 400, body: { status: false, message: 'الكمية المرتجعة يجب أن تكون رقماً أكبر من صفر' } };
+    }
 
-        // 2. Validate quantity (cannot return more than sold - cumulative)
-        const qty = Number(quantity);
-        if (!Number.isFinite(qty) || qty <= 0) {
-            await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'الكمية المرتجعة يجب أن تكون رقماً أكبر من صفر' });
-        }
-
-        const previousReturns = await Return.aggregate([
+    const previousReturns = await applySession(
+        Return.aggregate([
             { $match: { customerId: req.customerId, saleInvoiceId: sale._id } },
             { $group: { _id: null, total: { $sum: '$quantity' } } }
-        ]).session(session);
-        const alreadyReturned = previousReturns[0]?.total || 0;
-        const remainingReturnable = sale.quantity - alreadyReturned;
+        ]),
+        session
+    );
+    const alreadyReturned = previousReturns[0]?.total || 0;
+    const remainingReturnable = sale.quantity - alreadyReturned;
 
-        if (qty > remainingReturnable) {
-            await session.abortTransaction();
-            return res.status(400).json({
+    if (qty > remainingReturnable) {
+        return {
+            code: 400,
+            body: {
                 status: false,
                 message: `لا يمكن إرجاع ${qty} قطعة: الكمية المباعة ${sale.quantity}، تم إرجاع ${alreadyReturned} سابقاً، والمتبقي القابل للإرجاع ${remainingReturnable} فقط`
-            });
-        }
+            }
+        };
+    }
 
-        // 3. Find the item
-        const item = await Item.findOne({ modelNumber: sale.modelNumber, customerId: req.customerId }).session(session);
-        if (!item) {
-            await session.abortTransaction();
-            return res.status(404).json({ status: false, message: 'المنتج المرتبط بالفاتورة غير موجود في المخزن' });
-        }
+    // 3. Find the item
+    const item = await applySession(
+        Item.findOne({ modelNumber: sale.modelNumber, customerId: req.customerId }),
+        session
+    );
+    if (!item) {
+        return { code: 404, body: { status: false, message: 'المنتج المرتبط بالفاتورة غير موجود في المخزن' } };
+    }
 
-        // 4. Create the Return record
-        const refundAmount = quantity * sale.price;
-        const returnRecord = await Return.create([
+    // 4. Create the Return record
+    const refundAmount = round2(qty * Number(sale.price));
+    const returnRecord = await Return.create(
+        [
             {
                 customerId: req.customerId,
                 saleInvoiceId: sale._id,
                 itemId: item._id,
                 modelNumber: sale.modelNumber,
                 name: sale.name,
-                quantity,
-                price: sale.price,
-                costPrice: sale.costPrice,
+                quantity: qty,
+                price: round2(sale.price),
+                costPrice: round2(sale.costPrice),
                 total: refundAmount,
                 reason,
                 sellerName: sale.sellerName,
                 date: new Date()
             }
-        ], { session });
+        ],
+        withSession(session)
+    );
 
-        // 5. Update Item quantity
-        item.quantity += Number(quantity);
-        await item.save({ session });
+    // 5. Update Item quantity
+    item.quantity += qty;
+    await item.save(withSession(session));
 
-        // 6. Record Stock Movement
-        await StockMovement.create([
+    // 6. Record Stock Movement
+    await StockMovement.create(
+        [
             {
                 customerId: req.customerId,
                 itemId: item._id,
-                qty: Number(quantity),
+                qty,
                 direction: 'IN',
                 reason: 'RETURN',
                 referenceType: 'RETURN',
                 referenceId: returnRecord[0]._id,
-                unitCost: sale.costPrice,
+                unitCost: round2(sale.costPrice),
                 date: new Date()
             }
-        ], { session });
+        ],
+        withSession(session)
+    );
 
-        // 7. Record audit log on the original sale invoice
-        await AuditLog.create([
+    // 7. Record audit log on the original sale invoice
+    await AuditLog.create(
+        [
             {
                 customerId: req.customerId,
                 userId: req.user?._id,
@@ -102,7 +127,7 @@ exports.addReturn = async (req, res) => {
                 referenceId: sale._id,
                 details: {
                     returnId: returnRecord[0]._id,
-                    quantity: Number(quantity),
+                    quantity: qty,
                     refundAmount,
                     reason: reason || null,
                     item: {
@@ -112,28 +137,137 @@ exports.addReturn = async (req, res) => {
                     }
                 }
             }
-        ], { session });
+        ],
+        withSession(session)
+    );
 
-        // 8. Update original sale invoice quantity (optional - depends on if we want to reflect it there)
-        // For now, we keep the original sale as is, but the return is a separate record.
-        // If we wanted to reduce the sale quantity:
-        // sale.quantity -= quantity;
-        // sale.total -= refundAmount;
-        // await sale.save({ session });
+    // 8. تحديث سطر الفاتورة الأصلية: الكمية المرتجعة وقيمة المرتجع
+    //    الإجمالي الأصلي (total) بيفضل زي ما هو، والمرتجع بيتخصم منه في العرض والحسابات
+    sale.returnedQuantity = round2(Number(sale.returnedQuantity || 0) + qty);
+    sale.returnedAmount = round2(Number(sale.returnedAmount || 0) + refundAmount);
+    const netInvoiceTotal = round2(Number(sale.total || 0) - sale.returnedAmount);
+    sale.paymentStatus = computePaymentStatus(netInvoiceTotal, sale.paidAmount);
+    await sale.save(withSession(session));
 
-        await session.commitTransaction();
-        session.endSession();
+    // 9. تحديث رصيد العميل: المرتجع بيقلل اللي عليه بقيمة المرتجع
+    //    (لو دفع أكتر من الباقي، الرصيد بيبقى سالب = رصيد لصالح العميل)
+    if (sale.clientId) {
+        await Client.updateOne(
+            { _id: sale.clientId, customerId: req.customerId },
+            { $inc: { balance: -refundAmount } },
+            withSession(session)
+        );
+    }
 
-        res.status(201).json({
+    return {
+        code: 201,
+        body: {
             status: true,
             message: 'تم تسجيل المرتجع بنجاح',
-            data: returnRecord[0]
-        });
+            data: returnRecord[0],
+            invoiceTotals: {
+                total: round2(sale.total),
+                returnedAmount: sale.returnedAmount,
+                paidAmount: round2(sale.paidAmount || 0),
+                netTotal: netInvoiceTotal,
+                remainingAmount: round2(netInvoiceTotal - Number(sale.paidAmount || 0)),
+                paymentStatus: sale.paymentStatus
+            }
+        }
+    };
+};
 
-    } catch (error) {
-        await session.abortTransaction();
+/**
+ * منطق حذف المرتجع (مشترك)
+ */
+const deleteReturnCore = async (req, session) => {
+    const { id } = req.params;
+    const returnRecord = await applySession(
+        Return.findOne({ _id: id, customerId: req.customerId }),
+        session
+    );
+
+    if (!returnRecord) {
+        return { code: 404, body: { status: false, message: 'سجل المرتجع غير موجود' } };
+    }
+
+    // Reverse stock update
+    const item = await applySession(Item.findById(returnRecord.itemId), session);
+    if (item) {
+        item.quantity -= returnRecord.quantity;
+        await item.save(withSession(session));
+    }
+
+    // إرجاع أثر المرتجع على سطر الفاتورة
+    const sale = await applySession(
+        SaleInvoice.findOne({ _id: returnRecord.saleInvoiceId, customerId: req.customerId }),
+        session
+    );
+    if (sale) {
+        sale.returnedQuantity = Math.max(0, round2(Number(sale.returnedQuantity || 0) - Number(returnRecord.quantity)));
+        sale.returnedAmount = Math.max(0, round2(Number(sale.returnedAmount || 0) - Number(returnRecord.total)));
+        const netInvoiceTotal = round2(Number(sale.total || 0) - sale.returnedAmount);
+        sale.paymentStatus = computePaymentStatus(netInvoiceTotal, sale.paidAmount);
+        await sale.save(withSession(session));
+
+        // الرصيد يرجع زي ما كان قبل المرتجع
+        if (sale.clientId) {
+            await Client.updateOne(
+                { _id: sale.clientId, customerId: req.customerId },
+                { $inc: { balance: round2(returnRecord.total) } },
+                withSession(session)
+            );
+        }
+    }
+
+    // Remove stock movement
+    await applySession(
+        StockMovement.deleteOne({ referenceId: returnRecord._id, referenceType: 'RETURN' }),
+        session
+    );
+
+    await applySession(Return.deleteOne({ _id: id }), session);
+
+    return { code: 200, body: { status: true, message: 'تم حذف سجل المرتجع وتحديث المخزن' } };
+};
+
+/**
+ * @desc    Create a new return from a sale invoice
+ * @route   POST /api/returns
+ * @access  Private (Admin/Editor)
+ */
+exports.addReturn = async (req, res) => {
+    let session = null;
+    try {
+        session = await mongoose.startSession();
+        session.startTransaction();
+        const result = await addReturnCore(req, session);
+        if (result.code >= 400) {
+            await session.abortTransaction();
+            session.endSession();
+            return res.status(result.code).json(result.body);
+        }
+        await session.commitTransaction();
         session.endSession();
-        res.status(500).json({ status: false, message: error.message });
+        return res.status(result.code).json(result.body);
+    } catch (error) {
+        try {
+            if (session) {
+                await session.abortTransaction();
+                session.endSession();
+            }
+        } catch (_) {}
+
+        // قواعد بيانات مفيهاش replica set (زي التطوير المحلي) — بنكمل من غير transaction
+        if (isTransactionUnsupported(error)) {
+            try {
+                const result = await addReturnCore(req, null);
+                return res.status(result.code).json(result.body);
+            } catch (innerError) {
+                return res.status(500).json({ status: false, message: innerError.message });
+            }
+        }
+        return res.status(500).json({ status: false, message: error.message });
     }
 };
 
@@ -156,7 +290,7 @@ exports.getReturns = async (req, res) => {
 
         const skip = (parseInt(page) - 1) * parseInt(limit);
         const total = await Return.countDocuments(filter);
-        
+
         const returns = await Return.find(filter)
             .sort({ date: -1 })
             .skip(skip)
@@ -168,7 +302,7 @@ exports.getReturns = async (req, res) => {
             { $match: filter },
             { $group: { _id: null, totalValue: { $sum: "$total" } } }
         ]);
-        const totalReturnsValue = stats[0]?.totalValue || 0;
+        const totalReturnsValue = round2(stats[0]?.totalValue || 0);
 
         res.status(200).json({
             status: true,
@@ -193,45 +327,35 @@ exports.getReturns = async (req, res) => {
  * @access  Private (Admin)
  */
 exports.deleteReturn = async (req, res) => {
-    const session = await mongoose.startSession();
+    let session = null;
     try {
+        session = await mongoose.startSession();
         session.startTransaction();
-
-        const { id } = req.params;
-        const returnRecord = await Return.findOne({ _id: id, customerId: req.customerId }).session(session);
-        
-        if (!returnRecord) {
+        const result = await deleteReturnCore(req, session);
+        if (result.code >= 400) {
             await session.abortTransaction();
-            return res.status(404).json({ status: false, message: 'سجل المرتجع غير موجود' });
+            session.endSession();
+            return res.status(result.code).json(result.body);
         }
-
-        // Reverse stock update
-        const item = await Item.findById(returnRecord.itemId).session(session);
-        if (item) {
-            if (item.quantity < returnRecord.quantity) {
-                // Warning: removing this return will result in negative stock
-                // But usually we allow it or handle it. For now, just revert.
-            }
-            item.quantity -= returnRecord.quantity;
-            await item.save({ session });
-        }
-
-        // Remove stock movement
-        await StockMovement.deleteOne({ 
-            referenceId: returnRecord._id, 
-            referenceType: 'RETURN' 
-        }).session(session);
-
-        await Return.deleteOne({ _id: id }).session(session);
-
         await session.commitTransaction();
         session.endSession();
-
-        res.status(200).json({ status: true, message: 'تم حذف سجل المرتجع وتحديث المخزن' });
-
+        return res.status(result.code).json(result.body);
     } catch (error) {
-        await session.abortTransaction();
-        session.endSession();
-        res.status(500).json({ status: false, message: error.message });
+        try {
+            if (session) {
+                await session.abortTransaction();
+                session.endSession();
+            }
+        } catch (_) {}
+
+        if (isTransactionUnsupported(error)) {
+            try {
+                const result = await deleteReturnCore(req, null);
+                return res.status(result.code).json(result.body);
+            } catch (innerError) {
+                return res.status(500).json({ status: false, message: innerError.message });
+            }
+        }
+        return res.status(500).json({ status: false, message: error.message });
     }
 };
