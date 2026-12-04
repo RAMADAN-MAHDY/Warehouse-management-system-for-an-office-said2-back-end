@@ -111,9 +111,12 @@ app.use(compression());
 =========================== */
 
 // Auth endpoints – حماية أقوى
+// في بيئة الاختبار بنرفع الحد عشان الاختبارات ما تتصادمش
+const rateLimitMax = process.env.NODE_ENV === 'test' ? 100000 : 20;
+
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 20,
+  max: rateLimitMax,
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -121,7 +124,7 @@ const authLimiter = rateLimit({
 // باقي API
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 200,
+  max: process.env.NODE_ENV === 'test' ? 100000 : 200,
   standardHeaders: true,
   legacyHeaders: false,
 });

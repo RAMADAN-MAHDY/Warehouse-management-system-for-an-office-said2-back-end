@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const Client = require('../models/Client');
 const SaleInvoice = require('../models/SaleInvoice');
 const Return = require('../models/Return');
+const { round2 } = require('../utils/money');
 
 const normalizeName = (value) => {
     const str = String(value || '').trim();
@@ -35,7 +36,7 @@ exports.listClients = async (req, res) => {
 
         return res.status(200).json({
             status: true,
-            message: 'Clients',
+            message: 'قائمة العملاء',
             data,
             pagination: {
                 total,
@@ -53,7 +54,7 @@ exports.getClient = async (req, res) => {
     try {
         const { id } = req.params;
         if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'Invalid client id', data: null });
+            return res.status(400).json({ status: false, message: 'العميل المختار غير صالح', data: null });
         }
 
         const doc = await Client.findOne({ _id: id, customerId: req.customerId }).lean();
@@ -61,7 +62,7 @@ exports.getClient = async (req, res) => {
             return res.status(404).json({ status: false, message: 'العميل غير موجود', data: null });
         }
 
-        return res.status(200).json({ status: true, message: 'Client', data: doc });
+        return res.status(200).json({ status: true, message: 'بيانات العميل', data: doc });
     } catch (error) {
         return res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -99,7 +100,7 @@ exports.updateClient = async (req, res) => {
     try {
         const { id } = req.params;
         if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'Invalid client id', data: null });
+            return res.status(400).json({ status: false, message: 'العميل المختار غير صالح', data: null });
         }
 
         const doc = await Client.findOne({ _id: id, customerId: req.customerId });
@@ -130,7 +131,7 @@ exports.deleteClient = async (req, res) => {
     try {
         const { id } = req.params;
         if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'Invalid client id', data: null });
+            return res.status(400).json({ status: false, message: 'العميل المختار غير صالح', data: null });
         }
 
         const doc = await Client.findOne({ _id: id, customerId: req.customerId });
@@ -152,7 +153,7 @@ exports.getClientBalance = async (req, res) => {
     try {
         const { id } = req.params;
         if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'Invalid client id', data: null });
+            return res.status(400).json({ status: false, message: 'العميل المختار غير صالح', data: null });
         }
 
         const client = await Client.findOne({ _id: id, customerId: req.customerId }).lean();
@@ -167,10 +168,12 @@ exports.getClientBalance = async (req, res) => {
                 $group: {
                     _id: null,
                     totalInvoiced: { $sum: '$total' },
-                    totalPaid: { $sum: '$paidAmount' },
-                    invoiceCount: { $sum: 1 }
+                    totalPaid: { $sum: { $ifNull: ['$paidAmount', 0] } },
+                    // الفاتورة المتعددة الأصناف = فاتورة واحدة
+                    invoices: { $addToSet: { $ifNull: ['$invoiceGroupId', { $toString: '$_id' }] } }
                 }
-            }
+            },
+            { $project: { totalInvoiced: 1, totalPaid: 1, invoiceCount: { $size: '$invoices' } } }
         ]);
 
         // إجمالي المرتجعات على فواتير هذا العميل (تُخصم من الرصيد)
@@ -207,24 +210,34 @@ exports.getClientBalance = async (req, res) => {
         ]);
 
         const fin = summary[0] || { totalInvoiced: 0, totalPaid: 0, invoiceCount: 0 };
-        const totalReturns = returnsAgg[0]?.total || 0;
-        const netInvoiced = fin.totalInvoiced - totalReturns;
-        const totalRemaining = netInvoiced - fin.totalPaid;
+        const totalReturns = round2(returnsAgg[0]?.total || 0);
+        const netInvoiced = round2(fin.totalInvoiced - totalReturns);
+        const totalRemaining = round2(netInvoiced - fin.totalPaid);
 
         return res.status(200).json({
             status: true,
-            message: 'Client balance',
+            message: 'رصيد العميل',
             data: {
                 client,
                 balance: {
-                    totalInvoiced: fin.totalInvoiced,
+                    totalInvoiced: round2(fin.totalInvoiced),
                     totalReturns,
                     netInvoiced,
-                    totalPaid: fin.totalPaid,
+                    totalPaid: round2(fin.totalPaid),
                     totalRemaining,
                     invoiceCount: fin.invoiceCount
                 },
-                invoices,
+                invoices: invoices.map((inv) => ({
+                    ...inv,
+                    total: round2(inv.total),
+                    paidAmount: round2(inv.paidAmount || 0),
+                    returnedQuantity: round2(inv.returnedQuantity || 0),
+                    returnedAmount: round2(inv.returnedAmount || 0),
+                    netTotal: round2(Number(inv.total || 0) - Number(inv.returnedAmount || 0)),
+                    remainingAmount: round2(
+                        Number(inv.total || 0) - Number(inv.paidAmount || 0) - Number(inv.returnedAmount || 0)
+                    )
+                })),
                 pagination: {
                     total: totalCount,
                     page: pageNum,
@@ -246,7 +259,7 @@ exports.getClientPayments = async (req, res) => {
     try {
         const { id } = req.params;
         if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'Invalid client id', data: null });
+            return res.status(400).json({ status: false, message: 'العميل المختار غير صالح', data: null });
         }
 
         const client = await Client.findOne({ _id: id, customerId: req.customerId }).lean();
@@ -264,7 +277,7 @@ exports.getClientPayments = async (req, res) => {
         if (clientInvoices.length === 0) {
             return res.status(200).json({
                 status: true,
-                message: 'Client payments',
+                message: 'مدفوعات العميل',
                 data: []
             });
         }
@@ -305,7 +318,7 @@ exports.getClientPayments = async (req, res) => {
 
         return res.status(200).json({
             status: true,
-            message: 'Client payments',
+            message: 'مدفوعات العميل',
             data: payments
         });
     } catch (error) {
