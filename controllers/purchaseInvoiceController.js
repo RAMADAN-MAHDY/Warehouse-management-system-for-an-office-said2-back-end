@@ -7,6 +7,7 @@ const InvoiceFile = require('../models/InvoiceFile');
 const exportExcel = require('../utils/exportExcel');
 const PurchaseInvoicePayment = require('../models/PurchaseInvoicePayment');
 const { computePaymentStatus } = require('../utils/paymentStatus');
+const { cleanSearch, containsRegex } = require('../utils/search');
 
 const formatInvoiceNumber = () => {
     const now = new Date();
@@ -296,6 +297,19 @@ exports.listPurchaseInvoices = async (req, res) => {
         const pageNum = Math.max(1, parseInt(page));
         const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
         const filter = { customerId: req.customerId };
+
+        const q = cleanSearch(req.query.search);
+        if (q) {
+            const rx = containsRegex(q);
+            const suppliers = await Supplier.find({ customerId: req.customerId, name: rx })
+                .select('_id')
+                .limit(500)
+                .lean();
+            filter.$or = [
+                { invoiceNumber: rx },
+                { supplierId: { $in: suppliers.map((s) => s._id) } },
+            ];
+        }
 
         const [data, total] = await Promise.all([
             PurchaseInvoice.find(filter)
