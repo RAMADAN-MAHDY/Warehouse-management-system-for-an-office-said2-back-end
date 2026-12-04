@@ -65,18 +65,18 @@ exports.loginUser = async (req, res) => {
 
         const user = await User.findOne({ username }).select("+password");
         if (!user) {
-            return res.status(400).json({ status: false, message: 'Invalid credentials', data: null });
+            return res.status(400).json({ status: false, message: 'اسم المستخدم أو كلمة المرور غير صحيحة', data: null });
         }
         const isMatch = await bcrypt.compare(password, user.password);
         if (!isMatch) {
-            return res.status(400).json({ status: false, message: 'Invalid credentials', data: null });
+            return res.status(400).json({ status: false, message: 'اسم المستخدم أو كلمة المرور غير صحيحة', data: null });
         }
 
         const token = generateToken(user._id);
 
         return res.status(200).json({
             status: true,
-            message: 'Login successful',
+            message: 'تم تسجيل الدخول بنجاح',
             data: {
                 user: user.toJSON(),
                 customerId: user.customerId,
@@ -92,7 +92,7 @@ exports.getMe = async (req, res) => {
     try {
         return res.status(200).json({
             status: true,
-            message: 'User details',
+            message: 'بيانات المستخدم',
             data: {
                 user: req.user,
                 customerId: req.user.customerId
@@ -104,5 +104,5 @@ exports.getMe = async (req, res) => {
 };
 
 exports.logoutUser = async (req, res) => {
-    res.json({ status: true, message: 'Logged out successfully' });
+    res.json({ status: true, message: 'تم تسجيل الخروج' });
 };

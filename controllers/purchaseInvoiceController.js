@@ -47,21 +47,21 @@ exports.createPurchaseInvoice = async (req, res) => {
         const invoiceNumber = req.body.invoiceNumber || formatInvoiceNumber();
 
         if (!mongoose.Types.ObjectId.isValid(supplierId)) {
-            return res.status(400).json({ status: false, message: 'Invalid supplierId', data: null });
+            return res.status(400).json({ status: false, message: 'المورد المختار غير صالح', data: null });
         }
 
         const supplier = await Supplier.findOne({ _id: supplierId, customerId: req.customerId }).session(session);
         if (!supplier) {
-            return res.status(404).json({ status: false, message: 'Supplier not found', data: null });
+            return res.status(404).json({ status: false, message: 'المورد غير موجود', data: null });
         }
 
         const { items: normalizedItems, subTotal, grandTotal } = computeTotals({ items, tax, discount });
         if (grandTotal < 0) {
-            return res.status(400).json({ status: false, message: 'Invalid totals', data: null });
+            return res.status(400).json({ status: false, message: 'إجمالي الفاتورة غير صحيح', data: null });
         }
         const finalPaidAmount = Number(paidAmount);
         if (finalPaidAmount > grandTotal) {
-            return res.status(400).json({ status: false, message: 'Paid amount cannot exceed grand total', data: null });
+            return res.status(400).json({ status: false, message: 'المبلغ المدفوع أكبر من إجمالي الفاتورة', data: null });
         }
         const paymentStatus = computePaymentStatus(grandTotal, finalPaidAmount);
 
@@ -95,13 +95,13 @@ exports.createPurchaseInvoice = async (req, res) => {
         for (const line of normalizedItems) {
             if (!mongoose.Types.ObjectId.isValid(line.itemId)) {
                 await session.abortTransaction();
-                return res.status(400).json({ status: false, message: 'Invalid itemId', data: null });
+                return res.status(400).json({ status: false, message: 'الصنف المختار غير صالح', data: null });
             }
 
             const item = await Item.findOne({ _id: line.itemId, customerId: req.customerId }).session(session);
             if (!item) {
                 await session.abortTransaction();
-                return res.status(404).json({ status: false, message: 'Item not found', data: null });
+                return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
             }
 
             const oldTotalCost = Number(item.quantity) * Number(item.costPrice);
@@ -161,7 +161,7 @@ exports.createPurchaseInvoice = async (req, res) => {
         }
 
         await session.commitTransaction();
-        return res.status(201).json({ status: true, message: 'Purchase invoice created', data: createdInvoice });
+        return res.status(201).json({ status: true, message: 'تم إنشاء فاتورة الشراء', data: createdInvoice });
     };
 
     try {
@@ -191,21 +191,21 @@ exports.createPurchaseInvoiceNoTx = async (req, res) => {
         const invoiceNumber = req.body.invoiceNumber || formatInvoiceNumber();
 
         if (!mongoose.Types.ObjectId.isValid(supplierId)) {
-            return res.status(400).json({ status: false, message: 'Invalid supplierId', data: null });
+            return res.status(400).json({ status: false, message: 'المورد المختار غير صالح', data: null });
         }
 
         const supplier = await Supplier.findOne({ _id: supplierId, customerId: req.customerId }).lean();
         if (!supplier) {
-            return res.status(404).json({ status: false, message: 'Supplier not found', data: null });
+            return res.status(404).json({ status: false, message: 'المورد غير موجود', data: null });
         }
 
         const { items: normalizedItems, subTotal, grandTotal } = computeTotals({ items, tax, discount });
         if (grandTotal < 0) {
-            return res.status(400).json({ status: false, message: 'Invalid totals', data: null });
+            return res.status(400).json({ status: false, message: 'إجمالي الفاتورة غير صحيح', data: null });
         }
         const finalPaidAmount = Number(paidAmount);
         if (finalPaidAmount > grandTotal) {
-            return res.status(400).json({ status: false, message: 'Paid amount cannot exceed grand total', data: null });
+            return res.status(400).json({ status: false, message: 'المبلغ المدفوع أكبر من إجمالي الفاتورة', data: null });
         }
         const paymentStatus = computePaymentStatus(grandTotal, finalPaidAmount);
 
@@ -231,12 +231,12 @@ exports.createPurchaseInvoiceNoTx = async (req, res) => {
 
         for (const line of normalizedItems) {
             if (!mongoose.Types.ObjectId.isValid(line.itemId)) {
-                return res.status(400).json({ status: false, message: 'Invalid itemId', data: null });
+                return res.status(400).json({ status: false, message: 'الصنف المختار غير صالح', data: null });
             }
 
             const item = await Item.findOne({ _id: line.itemId, customerId: req.customerId });
             if (!item) {
-                return res.status(404).json({ status: false, message: 'Item not found', data: null });
+                return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
             }
 
             const oldTotalCost = Number(item.quantity) * Number(item.costPrice);
@@ -284,7 +284,7 @@ exports.createPurchaseInvoiceNoTx = async (req, res) => {
             });
         }
 
-        return res.status(201).json({ status: true, message: 'Purchase invoice created', data: createdInvoice });
+        return res.status(201).json({ status: true, message: 'تم إنشاء فاتورة الشراء', data: createdInvoice });
     } catch (error) {
         return res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -309,7 +309,7 @@ exports.listPurchaseInvoices = async (req, res) => {
 
         res.status(200).json({
             status: true,
-            message: 'Purchase invoices',
+            message: 'فواتير الشراء',
             data,
             pagination: {
                 total,
@@ -327,16 +327,16 @@ exports.getPurchaseInvoice = async (req, res) => {
     try {
         const { id } = req.params;
         if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'Invalid id', data: null });
+            return res.status(400).json({ status: false, message: 'المعرّف غير صالح', data: null });
         }
 
         const doc = await PurchaseInvoice.findOne({ _id: id, customerId: req.customerId })
             .populate('supplierId')
             .populate('items.itemId')
             .lean();
-        if (!doc) return res.status(404).json({ status: false, message: 'Purchase invoice not found', data: null });
+        if (!doc) return res.status(404).json({ status: false, message: 'فاتورة الشراء غير موجودة', data: null });
 
-        res.status(200).json({ status: true, message: 'Purchase invoice', data: doc });
+        res.status(200).json({ status: true, message: 'فاتورة الشراء', data: doc });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -348,15 +348,15 @@ exports.cancelPurchaseInvoice = async (req, res) => {
         session.startTransaction();
         const { id } = req.params;
         if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'Invalid id', data: null });
+            return res.status(400).json({ status: false, message: 'المعرّف غير صالح', data: null });
         }
 
         const invoice = await PurchaseInvoice.findOne({ _id: id, customerId: req.customerId }).session(session);
         if (!invoice) {
-            return res.status(404).json({ status: false, message: 'Purchase invoice not found', data: null });
+            return res.status(404).json({ status: false, message: 'فاتورة الشراء غير موجودة', data: null });
         }
         if (invoice.status === 'cancelled') {
-            return res.status(400).json({ status: false, message: 'Invoice already cancelled', data: null });
+            return res.status(400).json({ status: false, message: 'الفاتورة ملغاة بالفعل', data: null });
         }
 
         for (const line of invoice.items) {
@@ -369,7 +369,7 @@ exports.cancelPurchaseInvoice = async (req, res) => {
                 await session.abortTransaction();
                 return res.status(409).json({
                     status: false,
-                    message: 'Cannot cancel invoice because there are later stock movements for one or more items',
+                    message: 'لا يمكن إلغاء الفاتورة لوجود حركات مخزون لاحقة على بعض الأصناف',
                     data: null
                 });
             }
@@ -379,7 +379,7 @@ exports.cancelPurchaseInvoice = async (req, res) => {
             const item = await Item.findOne({ _id: line.itemId, customerId: req.customerId }).session(session);
             if (!item) {
                 await session.abortTransaction();
-                return res.status(404).json({ status: false, message: 'Item not found', data: null });
+                return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
             }
 
             const oldStock = Number(item.quantity);
@@ -390,7 +390,7 @@ exports.cancelPurchaseInvoice = async (req, res) => {
 
             if (newStock < 0) {
                 await session.abortTransaction();
-                return res.status(409).json({ status: false, message: 'Cannot cancel invoice because stock would become negative', data: null });
+                return res.status(409).json({ status: false, message: 'لا يمكن إلغاء الفاتورة لأن المخزون سيصبح سالباً', data: null });
             }
 
             item.quantity = newStock;
@@ -430,7 +430,7 @@ exports.cancelPurchaseInvoice = async (req, res) => {
         await invoice.save({ session });
 
         await session.commitTransaction();
-        return res.status(200).json({ status: true, message: 'Purchase invoice cancelled', data: invoice });
+        return res.status(200).json({ status: true, message: 'تم إلغاء فاتورة الشراء', data: invoice });
     };
 
     try {
@@ -463,29 +463,29 @@ exports.updatePurchaseInvoice = async (req, res) => {
 
         if (!mongoose.Types.ObjectId.isValid(id)) {
             await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'Invalid id', data: null });
+            return res.status(400).json({ status: false, message: 'المعرّف غير صالح', data: null });
         }
 
         const invoice = await PurchaseInvoice.findOne({ _id: id, customerId: req.customerId }).session(session);
         if (!invoice) {
             await session.abortTransaction();
-            return res.status(404).json({ status: false, message: 'Purchase invoice not found', data: null });
+            return res.status(404).json({ status: false, message: 'فاتورة الشراء غير موجودة', data: null });
         }
         if (invoice.status === 'cancelled') {
             await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'Cannot update cancelled invoice', data: null });
+            return res.status(400).json({ status: false, message: 'لا يمكن تعديل فاتورة ملغاة', data: null });
         }
 
         let finalSupplierId = invoice.supplierId;
         if (supplierId !== undefined) {
             if (!mongoose.Types.ObjectId.isValid(supplierId)) {
                 await session.abortTransaction();
-                return res.status(400).json({ status: false, message: 'Invalid supplierId', data: null });
+                return res.status(400).json({ status: false, message: 'المورد المختار غير صالح', data: null });
             }
             const supplier = await Supplier.findOne({ _id: supplierId, customerId: req.customerId }).session(session);
             if (!supplier) {
                 await session.abortTransaction();
-                return res.status(404).json({ status: false, message: 'Supplier not found', data: null });
+                return res.status(404).json({ status: false, message: 'المورد غير موجود', data: null });
             }
             finalSupplierId = supplierId;
         }
@@ -503,7 +503,7 @@ exports.updatePurchaseInvoice = async (req, res) => {
             });
             if (grandTotal < 0) {
                 await session.abortTransaction();
-                return res.status(400).json({ status: false, message: 'Invalid totals', data: null });
+                return res.status(400).json({ status: false, message: 'إجمالي الفاتورة غير صحيح', data: null });
             }
             finalItems = normalizedItems;
             finalSubTotal = subTotal;
@@ -518,7 +518,7 @@ exports.updatePurchaseInvoice = async (req, res) => {
                 finalGrandTotal = finalSubTotal + Number(finalTax) - Number(finalDiscount);
                 if (finalGrandTotal < 0) {
                     await session.abortTransaction();
-                    return res.status(400).json({ status: false, message: 'Invalid totals', data: null });
+                    return res.status(400).json({ status: false, message: 'إجمالي الفاتورة غير صحيح', data: null });
                 }
             }
         }
@@ -552,7 +552,7 @@ exports.updatePurchaseInvoice = async (req, res) => {
         await invoice.save({ session });
 
         await session.commitTransaction();
-        return res.status(200).json({ status: true, message: 'Purchase invoice updated', data: invoice });
+        return res.status(200).json({ status: true, message: 'تم تحديث فاتورة الشراء', data: invoice });
     };
 
     try {
@@ -582,25 +582,25 @@ exports.updatePurchaseInvoiceNoTx = async (req, res) => {
         const { supplierId, date, items, tax, discount } = req.body;
 
         if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'Invalid id', data: null });
+            return res.status(400).json({ status: false, message: 'المعرّف غير صالح', data: null });
         }
 
         const invoice = await PurchaseInvoice.findOne({ _id: id, customerId: req.customerId });
         if (!invoice) {
-            return res.status(404).json({ status: false, message: 'Purchase invoice not found', data: null });
+            return res.status(404).json({ status: false, message: 'فاتورة الشراء غير موجودة', data: null });
         }
         if (invoice.status === 'cancelled') {
-            return res.status(400).json({ status: false, message: 'Cannot update cancelled invoice', data: null });
+            return res.status(400).json({ status: false, message: 'لا يمكن تعديل فاتورة ملغاة', data: null });
         }
 
         let finalSupplierId = invoice.supplierId;
         if (supplierId !== undefined) {
             if (!mongoose.Types.ObjectId.isValid(supplierId)) {
-                return res.status(400).json({ status: false, message: 'Invalid supplierId', data: null });
+                return res.status(400).json({ status: false, message: 'المورد المختار غير صالح', data: null });
             }
             const supplier = await Supplier.findOne({ _id: supplierId, customerId: req.customerId });
             if (!supplier) {
-                return res.status(404).json({ status: false, message: 'Supplier not found', data: null });
+                return res.status(404).json({ status: false, message: 'المورد غير موجود', data: null });
             }
             finalSupplierId = supplierId;
         }
@@ -617,7 +617,7 @@ exports.updatePurchaseInvoiceNoTx = async (req, res) => {
                 discount: discount ?? invoice.discount 
             });
             if (grandTotal < 0) {
-                return res.status(400).json({ status: false, message: 'Invalid totals', data: null });
+                return res.status(400).json({ status: false, message: 'إجمالي الفاتورة غير صحيح', data: null });
             }
             finalItems = normalizedItems;
             finalSubTotal = subTotal;
@@ -631,7 +631,7 @@ exports.updatePurchaseInvoiceNoTx = async (req, res) => {
                 finalSubTotal = invoice.subTotal;
                 finalGrandTotal = finalSubTotal + Number(finalTax) - Number(finalDiscount);
                 if (finalGrandTotal < 0) {
-                    return res.status(400).json({ status: false, message: 'Invalid totals', data: null });
+                    return res.status(400).json({ status: false, message: 'إجمالي الفاتورة غير صحيح', data: null });
                 }
             }
         }
@@ -663,7 +663,7 @@ exports.updatePurchaseInvoiceNoTx = async (req, res) => {
         invoice.paymentStatus = paymentStatus;
         await invoice.save();
 
-        return res.status(200).json({ status: true, message: 'Purchase invoice updated', data: invoice });
+        return res.status(200).json({ status: true, message: 'تم تحديث فاتورة الشراء', data: invoice });
     } catch (error) {
         return res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -673,15 +673,15 @@ exports.cancelPurchaseInvoiceNoTx = async (req, res) => {
     try {
         const { id } = req.params;
         if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'Invalid id', data: null });
+            return res.status(400).json({ status: false, message: 'المعرّف غير صالح', data: null });
         }
 
         const invoice = await PurchaseInvoice.findOne({ _id: id, customerId: req.customerId });
         if (!invoice) {
-            return res.status(404).json({ status: false, message: 'Purchase invoice not found', data: null });
+            return res.status(404).json({ status: false, message: 'فاتورة الشراء غير موجودة', data: null });
         }
         if (invoice.status === 'cancelled') {
-            return res.status(400).json({ status: false, message: 'Invoice already cancelled', data: null });
+            return res.status(400).json({ status: false, message: 'الفاتورة ملغاة بالفعل', data: null });
         }
 
         for (const line of invoice.items) {
@@ -693,7 +693,7 @@ exports.cancelPurchaseInvoiceNoTx = async (req, res) => {
             if (hasLaterMovements) {
                 return res.status(409).json({
                     status: false,
-                    message: 'Cannot cancel invoice because there are later stock movements for one or more items',
+                    message: 'لا يمكن إلغاء الفاتورة لوجود حركات مخزون لاحقة على بعض الأصناف',
                     data: null
                 });
             }
@@ -702,7 +702,7 @@ exports.cancelPurchaseInvoiceNoTx = async (req, res) => {
         for (const line of invoice.items) {
             const item = await Item.findOne({ _id: line.itemId, customerId: req.customerId });
             if (!item) {
-                return res.status(404).json({ status: false, message: 'Item not found', data: null });
+                return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
             }
 
             const oldStock = Number(item.quantity);
@@ -712,7 +712,7 @@ exports.cancelPurchaseInvoiceNoTx = async (req, res) => {
             const { newStock, newAvgCost } = reverseWeightedAverage({ oldStock, oldAvgCost, qty, unitCost });
 
             if (newStock < 0) {
-                return res.status(409).json({ status: false, message: 'Cannot cancel invoice because stock would become negative', data: null });
+                return res.status(409).json({ status: false, message: 'لا يمكن إلغاء الفاتورة لأن المخزون سيصبح سالباً', data: null });
             }
 
             item.quantity = newStock;
@@ -745,7 +745,7 @@ exports.cancelPurchaseInvoiceNoTx = async (req, res) => {
         invoice.cancelledBy = req.user?._id;
         await invoice.save();
 
-        return res.status(200).json({ status: true, message: 'Purchase invoice cancelled', data: invoice });
+        return res.status(200).json({ status: true, message: 'تم إلغاء فاتورة الشراء', data: invoice });
     } catch (error) {
         return res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -771,7 +771,7 @@ exports.getPurchaseInvoicesBySupplier = async (req, res) => {
 
         res.status(200).json({
             status: true,
-            message: 'Purchase invoices by supplier',
+            message: 'فواتير الشراء الخاصة بالمورد',
             data,
             pagination: {
                 total,
