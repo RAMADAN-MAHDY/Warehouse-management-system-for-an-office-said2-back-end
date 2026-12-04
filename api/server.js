@@ -169,8 +169,15 @@ if (NODE_ENV !== 'test') {
    HEALTH CHECK
 =========================== */
 
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
   // seedTestData();
+  // On a cold start the connection may still be opening: wait for it (max 4s) so the answer reflects the real state.
+  if (mongoose.connection.readyState !== 1 && global._mongoose) {
+    await Promise.race([
+      Promise.resolve(global._mongoose).catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 4000)),
+    ]);
+  }
   res.json({
     status: 'ok',
     environment: NODE_ENV,
