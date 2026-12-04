@@ -8,6 +8,7 @@ const Client = require('../models/Client');
 const AuditLog = require('../models/AuditLog');
 const { computePaymentStatus } = require('../utils/paymentStatus');
 const { round2, allocateProportional } = require('../utils/money');
+const { cleanSearch, containsRegex } = require('../utils/search');
 const mongoose = require('mongoose');
 const { checkAndNotifyLowStock } = require('./notificationController');
 
@@ -356,6 +357,30 @@ exports.getSaleInvoices = async (req, res) => {
             const end = to ? new Date(to) : new Date();
             end.setDate(end.getDate() + 1);
             filter.createdAt = { $gte: start, $lt: end };
+        }
+
+        // بحث: اسم المنتج/الموديل/العميل/البائع. وبنرجّع كل أسطر الفاتورة المطابقة عشان الفاتورة تفضل كاملة
+        const q = cleanSearch(req.query.search);
+        if (q) {
+            const rx = containsRegex(q);
+            const clients = await Client.find({ customerId: req.customerId, name: rx })
+                .select('_id')
+                .limit(500)
+                .lean();
+            const textMatch = {
+                ...filter,
+                $or: [
+                    { name: rx },
+                    { modelNumber: rx },
+                    { clientName: rx },
+                    { sellerName: rx },
+                    { clientId: { $in: clients.map((c) => c._id) } },
+                ],
+            };
+            const groupIds = (await SaleInvoice.distinct('invoiceGroupId', textMatch)).filter(Boolean);
+            filter = groupIds.length
+                ? { ...filter, $or: [...textMatch.$or, { invoiceGroupId: { $in: groupIds } }] }
+                : textMatch;
         }
 
         const skip = (parseInt(page) - 1) * parseInt(limit);
