@@ -521,7 +521,7 @@ exports.deleteAuditLogs = async (req, res) => {
     try {
         const { logIds } = req.body;
         if (!logIds || !Array.isArray(logIds)) {
-            return res.status(400).json({ status: false, message: 'Invalid log IDs provided' });
+            return res.status(400).json({ status: false, message: 'معرّفات السجلات غير صالحة' });
         }
 
         await AuditLog.deleteMany({ _id: { $in: logIds } });

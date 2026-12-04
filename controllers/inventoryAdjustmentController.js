@@ -19,11 +19,11 @@ exports.createInventoryAdjustment = async (req, res) => {
         const { itemId, qtyDelta, unitCost, reason, date } = req.body;
 
         if (!mongoose.Types.ObjectId.isValid(itemId)) {
-            return res.status(400).json({ status: false, message: 'Invalid itemId', data: null });
+            return res.status(400).json({ status: false, message: 'الصنف المختار غير صالح', data: null });
         }
 
         const item = await Item.findOne({ _id: itemId, customerId: req.customerId }).session(session);
-        if (!item) return res.status(404).json({ status: false, message: 'Item not found', data: null });
+        if (!item) return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
 
         const delta = Number(qtyDelta);
         const movementDirection = delta > 0 ? 'IN' : 'OUT';
@@ -32,7 +32,7 @@ exports.createInventoryAdjustment = async (req, res) => {
         const newStock = Number(item.quantity) + delta;
         if (newStock < 0) {
             await session.abortTransaction();
-            return res.status(409).json({ status: false, message: 'Stock cannot be negative', data: null });
+            return res.status(409).json({ status: false, message: 'لا يمكن أن يصبح المخزون سالباً', data: null });
         }
 
         if (delta > 0 && unitCost !== undefined) {
@@ -87,7 +87,7 @@ exports.createInventoryAdjustment = async (req, res) => {
         );
 
         await session.commitTransaction();
-        return res.status(201).json({ status: true, message: 'Inventory adjusted', data: created });
+        return res.status(201).json({ status: true, message: 'تم تعديل المخزون', data: created });
     };
 
     try {
@@ -116,18 +116,18 @@ exports.createInventoryAdjustmentNoTx = async (req, res) => {
         const { itemId, qtyDelta, unitCost, reason, date } = req.body;
 
         if (!mongoose.Types.ObjectId.isValid(itemId)) {
-            return res.status(400).json({ status: false, message: 'Invalid itemId', data: null });
+            return res.status(400).json({ status: false, message: 'الصنف المختار غير صالح', data: null });
         }
 
         const item = await Item.findOne({ _id: itemId, customerId: req.customerId });
-        if (!item) return res.status(404).json({ status: false, message: 'Item not found', data: null });
+        if (!item) return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
 
         const delta = Number(qtyDelta);
         const movementDirection = delta > 0 ? 'IN' : 'OUT';
         const absQty = Math.abs(delta);
         const newStock = Number(item.quantity) + delta;
         if (newStock < 0) {
-            return res.status(409).json({ status: false, message: 'Stock cannot be negative', data: null });
+            return res.status(409).json({ status: false, message: 'لا يمكن أن يصبح المخزون سالباً', data: null });
         }
 
         if (delta > 0 && unitCost !== undefined) {
@@ -167,7 +167,7 @@ exports.createInventoryAdjustmentNoTx = async (req, res) => {
             date: created.date,
         });
 
-        return res.status(201).json({ status: true, message: 'Inventory adjusted', data: created });
+        return res.status(201).json({ status: true, message: 'تم تعديل المخزون', data: created });
     } catch (error) {
         return res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -182,7 +182,7 @@ exports.listInventoryAdjustments = async (req, res) => {
         const filter = { customerId: req.customerId };
         if (itemId) {
             if (!mongoose.Types.ObjectId.isValid(itemId)) {
-                return res.status(400).json({ status: false, message: 'Invalid itemId', data: null });
+                return res.status(400).json({ status: false, message: 'الصنف المختار غير صالح', data: null });
             }
             filter.itemId = itemId;
         }
@@ -199,7 +199,7 @@ exports.listInventoryAdjustments = async (req, res) => {
 
         res.status(200).json({
             status: true,
-            message: 'Inventory adjustments',
+            message: 'تعديلات المخزون',
             data,
             pagination: {
                 total,

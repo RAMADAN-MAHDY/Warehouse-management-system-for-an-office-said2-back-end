@@ -33,7 +33,7 @@ router.get('/', async (req, res) => {
 
         res.status(200).json({
             status: true,
-            message: 'Expenses fetched',
+            message: 'تم جلب المصروفات',
             data: expenses,
             totalExpensesValue,
             pagination: {
@@ -53,12 +53,12 @@ router.post('/', checkLimit('expenses'), async (req, res) => {
     try {
         const { description, amount, paidAmount: reqPaidAmount } = req.body;
         if (!description || amount === undefined) {
-            return res.status(400).json({ status: false, message: 'Description and amount are required' });
+            return res.status(400).json({ status: false, message: 'الوصف والمبلغ مطلوبان' });
         }
         const finalAmount = Number(amount);
         const paidAmount = Number(reqPaidAmount || 0);
         if (paidAmount > finalAmount) {
-            return res.status(400).json({ status: false, message: 'Paid amount cannot exceed amount' });
+            return res.status(400).json({ status: false, message: 'المبلغ المدفوع أكبر من قيمة الفاتورة' });
         }
         const paymentStatus = computePaymentStatus(finalAmount, paidAmount);
         const expense = await Expense.create({
@@ -68,7 +68,7 @@ router.post('/', checkLimit('expenses'), async (req, res) => {
             paidAmount,
             paymentStatus
         });
-        res.status(201).json({ status: true, message: 'Expense added', data: expense });
+        res.status(201).json({ status: true, message: 'تم إضافة المصروف', data: expense });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message });
     }
@@ -80,13 +80,13 @@ router.put('/:id', async (req, res) => {
         const { description, amount, paidAmount: reqPaidAmount } = req.body;
         
         const existingExpense = await Expense.findOne({ _id: req.params.id, customerId: req.customerId });
-        if (!existingExpense) return res.status(404).json({ status: false, message: 'Expense not found' });
+        if (!existingExpense) return res.status(404).json({ status: false, message: 'المصروف غير موجود' });
 
         const finalAmount = amount !== undefined ? Number(amount) : existingExpense.amount;
         const finalPaidAmount = reqPaidAmount !== undefined ? Number(reqPaidAmount) : existingExpense.paidAmount;
         
         if (finalPaidAmount > finalAmount) {
-            return res.status(400).json({ status: false, message: 'Paid amount cannot exceed amount' });
+            return res.status(400).json({ status: false, message: 'المبلغ المدفوع أكبر من قيمة الفاتورة' });
         }
 
         const paymentStatus = computePaymentStatus(finalAmount, finalPaidAmount);
@@ -102,7 +102,7 @@ router.put('/:id', async (req, res) => {
             { new: true }
         );
 
-        res.status(200).json({ status: true, message: 'Expense updated', data: updatedExpense });
+        res.status(200).json({ status: true, message: 'تم تحديث المصروف', data: updatedExpense });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message });
     }
@@ -112,8 +112,8 @@ router.put('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
     try {
         const expense = await Expense.findOneAndDelete({ _id: req.params.id, customerId: req.customerId });
-        if (!expense) return res.status(404).json({ status: false, message: 'Expense not found' });
-        res.status(200).json({ status: true, message: 'Expense deleted' });
+        if (!expense) return res.status(404).json({ status: false, message: 'المصروف غير موجود' });
+        res.status(200).json({ status: true, message: 'تم حذف المصروف' });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message });
     }
