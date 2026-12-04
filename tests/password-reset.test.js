@@ -42,11 +42,11 @@ describe('Email في التسجيل', () => {
         expect(res.body.message).toContain('الإيميل مستخدم بالفعل');
     });
 
-    it('3) register من غير إيميل → 201 (الإيميل لسه اختياري في المرحلة دي)', async () => {
+    it('3) register من غير إيميل → 400 (الإيميل مطلوب)', async () => {
         const res = await register({ username: 'user3', password: 'password123' });
-        expect(res.statusCode).toBe(201);
+        expect(res.statusCode).toBe(400);
         const dbUser = await User.findOne({ username: 'user3' });
-        expect(dbUser.email).toBeUndefined();
+        expect(dbUser).toBeNull();
     });
 });
 

@@ -15,7 +15,7 @@ afterAll(async () => await dbHandler.closeDatabase());
 async function getAuthToken() {
     await request(app)
         .post('/api/auth/register')
-        .send({
+        .send({ email: `${Math.random().toString(36).slice(2)}@test.com`,
             username: 'testuser',
             password: 'password123',
             companyName: 'Test Company'

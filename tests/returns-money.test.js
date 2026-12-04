@@ -15,7 +15,7 @@ async function authToken() {
     const username = `returntest${userSeq}`;
     await request(app)
         .post('/api/auth/register')
-        .send({ username, password: 'password123', companyName: 'Returns Test Co' });
+        .send({ email: `${Math.random().toString(36).slice(2)}@test.com`, username, password: 'password123', companyName: 'Returns Test Co' });
     const res = await request(app)
         .post('/api/auth/login')
         .send({ username, password: 'password123' });

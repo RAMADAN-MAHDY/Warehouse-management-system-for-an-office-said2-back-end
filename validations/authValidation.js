@@ -15,8 +15,9 @@ const registerSchema = Joi.object({
     companyName: Joi.string().trim().max(100).allow('').default('').messages({
         'string.max': 'اسم الشركة لا يمكن أن يتجاوز 100 حرف'
     }),
-    // المرحلة الحالية: اختياري لحد ما الفرونت يبعت الحقل، وبعدها بيبقى مطلوب
-    email: Joi.string().trim().lowercase().email({ tlds: false }).max(120).optional().messages({
+    email: Joi.string().trim().lowercase().email({ tlds: false }).max(120).required().messages({
+        'any.required': 'الإيميل مطلوب',
+        'string.empty': 'الإيميل مطلوب',
         'string.email': 'اكتب إيميل صحيح',
         'string.max': 'الإيميل طويل جداً'
     })

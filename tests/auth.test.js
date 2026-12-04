@@ -11,7 +11,7 @@ describe('Auth API', () => {
     it('should register a new user', async () => {
         const res = await request(app)
             .post('/api/auth/register')
-            .send({
+            .send({ email: `${Math.random().toString(36).slice(2)}@test.com`,
                 username: 'testuser',
                 password: 'password123',
                 companyName: 'Test Company'
@@ -26,7 +26,7 @@ describe('Auth API', () => {
         // First register
         await request(app)
             .post('/api/auth/register')
-            .send({
+            .send({ email: `${Math.random().toString(36).slice(2)}@test.com`,
                 username: 'testuser',
                 password: 'password123',
                 companyName: 'Test Company'
