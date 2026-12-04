@@ -7,8 +7,21 @@ const Representative = require('../models/Representative');
 const Client = require('../models/Client');
 const AuditLog = require('../models/AuditLog');
 const { computePaymentStatus } = require('../utils/paymentStatus');
+const { round2, allocateProportional } = require('../utils/money');
 const mongoose = require('mongoose');
 const { checkAndNotifyLowStock } = require('./notificationController');
+
+// صافي قيمة السطر بعد خصم المرتجعات
+const lineNetTotal = (invoice) =>
+    round2(Number(invoice.total || 0) - Number(invoice.returnedAmount || 0));
+
+// المتبقي على السطر = الإجمالي - المدفوع - المرتجع
+const lineRemaining = (invoice) =>
+    round2(
+        Number(invoice.total || 0) -
+        Number(invoice.paidAmount || 0) -
+        Number(invoice.returnedAmount || 0)
+    );
 
 const formatGroupId = () => {
     const now = new Date();
@@ -76,7 +89,7 @@ exports.addSaleInvoice = async (req, res) => {
         if (representativeId) {
             if (!mongoose.Types.ObjectId.isValid(representativeId)) {
                 await session.abortTransaction();
-                return res.status(400).json({ status: false, message: 'Invalid representativeId', data: null });
+                return res.status(400).json({ status: false, message: 'المندوب المختار غير صالح', data: null });
             }
             const rep = await Representative.findOne({ _id: representativeId, customerId: req.customerId, isActive: true }).session(session);
             if (!rep) {
@@ -92,7 +105,7 @@ exports.addSaleInvoice = async (req, res) => {
         if (clientId) {
             if (!mongoose.Types.ObjectId.isValid(clientId)) {
                 await session.abortTransaction();
-                return res.status(400).json({ status: false, message: 'Invalid clientId', data: null });
+                return res.status(400).json({ status: false, message: 'العميل المختار غير صالح', data: null });
             }
             const clientExists = await mongoose.model('Client').findOne({ _id: clientId, customerId: req.customerId }).session(session);
             if (!clientExists) {
@@ -114,12 +127,16 @@ exports.addSaleInvoice = async (req, res) => {
         item.quantity -= quantity;
         await item.save({ session });
 
-        const total = quantity * price;
+        const total = round2(Number(quantity) * Number(price));
         const unitCost = item.costPrice || item.price || 0;
-        const paidAmount = Number(reqPaidAmount || 0);
-        if (paidAmount > total) {
+        const paidAmount = round2(reqPaidAmount || 0);
+        if (paidAmount > total + 0.005) {
             await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'Paid amount cannot exceed total', data: null });
+            return res.status(400).json({
+                status: false,
+                message: `المبلغ المدفوع (${paidAmount.toFixed(2)}) أكبر من إجمالي الفاتورة (${total.toFixed(2)})`,
+                data: null
+            });
         }
         const paymentStatus = computePaymentStatus(total, paidAmount);
 
@@ -165,7 +182,7 @@ exports.addSaleInvoice = async (req, res) => {
         );
 
         // تحديث رصيد العميل بالمبلغ المتبقي (الدين الجديد)
-        const remainingDebt = total - paidAmount;
+        const remainingDebt = round2(total - paidAmount);
         if (clientIdToSave && remainingDebt > 0) {
             await mongoose.model('Client').updateOne(
                 { _id: clientIdToSave, customerId: req.customerId },
@@ -208,7 +225,7 @@ exports.addSaleInvoiceNoTx = async (req, res) => {
         let resolvedSellerName = sellerName;
         if (representativeId) {
             if (!mongoose.Types.ObjectId.isValid(representativeId)) {
-                return res.status(400).json({ status: false, message: 'Invalid representativeId', data: null });
+                return res.status(400).json({ status: false, message: 'المندوب المختار غير صالح', data: null });
             }
             const rep = await Representative.findOne({ _id: representativeId, customerId: req.customerId, isActive: true });
             if (!rep) {
@@ -221,7 +238,7 @@ exports.addSaleInvoiceNoTx = async (req, res) => {
         let clientIdToSave;
         if (clientId) {
             if (!mongoose.Types.ObjectId.isValid(clientId)) {
-                return res.status(400).json({ status: false, message: 'Invalid clientId', data: null });
+                return res.status(400).json({ status: false, message: 'العميل المختار غير صالح', data: null });
             }
             const clientExists = await mongoose.model('Client').findOne({ _id: clientId, customerId: req.customerId });
             if (!clientExists) {
@@ -238,11 +255,15 @@ exports.addSaleInvoiceNoTx = async (req, res) => {
         item.quantity -= quantity;
         await item.save();
 
-        const total = quantity * price;
+        const total = round2(Number(quantity) * Number(price));
         const unitCost = item.costPrice || item.price || 0;
-        const paidAmount = Number(reqPaidAmount || 0);
-        if (paidAmount > total) {
-            return res.status(400).json({ status: false, message: 'Paid amount cannot exceed total', data: null });
+        const paidAmount = round2(reqPaidAmount || 0);
+        if (paidAmount > total + 0.005) {
+            return res.status(400).json({
+                status: false,
+                message: `المبلغ المدفوع (${paidAmount.toFixed(2)}) أكبر من إجمالي الفاتورة (${total.toFixed(2)})`,
+                data: null
+            });
         }
         const paymentStatus = computePaymentStatus(total, paidAmount);
 
@@ -276,7 +297,7 @@ exports.addSaleInvoiceNoTx = async (req, res) => {
         });
 
         // تحديث رصيد العميل بالمبلغ المتبقي (الدين الجديد)
-        const remainingDebtNoTx = total - paidAmount;
+        const remainingDebtNoTx = round2(total - paidAmount);
         if (clientIdToSave && remainingDebtNoTx > 0) {
             await mongoose.model('Client').updateOne(
                 { _id: clientIdToSave, customerId: req.customerId },
@@ -343,7 +364,7 @@ exports.getSaleInvoices = async (req, res) => {
             { $match: filter },
             { $group: { _id: null, totalValue: { $sum: "$total" } } }
         ]);
-        const totalSalesValue = stats[0]?.totalValue || 0;
+        const totalSalesValue = round2(stats[0]?.totalValue || 0);
 
         const invoices = await SaleInvoice.find(filter)
             .sort({ createdAt: -1 })
@@ -354,7 +375,14 @@ exports.getSaleInvoices = async (req, res) => {
 
         const sales = invoices.map(invoice => ({
             ...invoice,
-            customer: (invoice.clientId && invoice.clientId.name) || invoice.sellerName || 'N/A'
+            customer: (invoice.clientId && invoice.clientId.name) || invoice.sellerName || 'N/A',
+            // قيم محسوبة بالقرش عشان الواجهة ما تعرضش كسور غريبة
+            total: round2(invoice.total),
+            paidAmount: round2(invoice.paidAmount || 0),
+            returnedQuantity: round2(invoice.returnedQuantity || 0),
+            returnedAmount: round2(invoice.returnedAmount || 0),
+            netTotal: lineNetTotal(invoice),
+            remainingAmount: lineRemaining(invoice)
         }));
 
         res.status(200).json({
@@ -394,7 +422,7 @@ exports.updateSaleInvoice = async (req, res) => {
             if (representativeId) {
                 if (!mongoose.Types.ObjectId.isValid(representativeId)) {
                     await session.abortTransaction();
-                    return res.status(400).json({ status: false, message: 'Invalid representativeId' });
+                    return res.status(400).json({ status: false, message: 'المندوب المختار غير صالح' });
                 }
                 const rep = await Representative.findOne({ _id: representativeId, customerId: req.customerId, isActive: true }).session(session);
                 if (!rep) {
@@ -417,7 +445,7 @@ exports.updateSaleInvoice = async (req, res) => {
             if (clientId) {
                 if (!mongoose.Types.ObjectId.isValid(clientId)) {
                     await session.abortTransaction();
-                    return res.status(400).json({ status: false, message: 'Invalid clientId' });
+                    return res.status(400).json({ status: false, message: 'العميل المختار غير صالح' });
                 }
                 const client = await mongoose.model('Client').findOne({ _id: clientId, customerId: req.customerId }).session(session);
                 if (!client) {
@@ -449,20 +477,25 @@ exports.updateSaleInvoice = async (req, res) => {
         item.quantity -= newQty;
         await item.save({ session });
 
-        const total = newQty * Number(price);
-        const paidAmount = reqPaidAmount !== undefined ? Number(reqPaidAmount) : sale.paidAmount;
-        if (paidAmount > total) {
+        const total = round2(newQty * Number(price));
+        const returnedAmountTx = round2(sale.returnedAmount || 0);
+        const netTotalTx = round2(total - returnedAmountTx);
+        const paidAmount = reqPaidAmount !== undefined ? round2(reqPaidAmount) : round2(sale.paidAmount || 0);
+        if (paidAmount > netTotalTx + 0.005) {
             await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'Paid amount cannot exceed total' });
+            return res.status(400).json({
+                status: false,
+                message: `المبلغ المدفوع (${paidAmount.toFixed(2)}) أكبر من صافي الفاتورة بعد المرتجعات (${netTotalTx.toFixed(2)})`
+            });
         }
-        const paymentStatus = computePaymentStatus(total, paidAmount);
+        const paymentStatus = computePaymentStatus(netTotalTx, paidAmount);
 
         const before = sale.toObject();
 
         // ── تحديث رصيد العميل ──
         // يجب حسابه هنا (قبل sale.save) لأننا نحتاج القيم القديمة من `before`
-        const oldRemainingDebt = Number(before.total) - Number(before.paidAmount);
-        const newRemainingDebt = total - paidAmount;
+        const oldRemainingDebt = round2(Number(before.total) - Number(before.paidAmount) - Number(before.returnedAmount || 0));
+        const newRemainingDebt = round2(total - paidAmount - returnedAmountTx);
         const oldClientId = before.clientId;
         const newClientId = clientIdToSave;
         const clientChanged = String(oldClientId || '') !== String(newClientId || '');
@@ -496,9 +529,9 @@ exports.updateSaleInvoice = async (req, res) => {
         }
 
         sale.quantity = newQty;
-        sale.price = Number(price);
+        sale.price = round2(price);
         sale.total = total;
-        sale.totalCost = newQty * Number(sale.costPrice || 0);
+        sale.totalCost = round2(newQty * Number(sale.costPrice || 0));
         sale.paidAmount = paidAmount;
         sale.paymentStatus = paymentStatus;
         sale.sellerName = resolvedSellerName;
@@ -582,7 +615,7 @@ exports.updateSaleInvoiceNoTx = async (req, res) => {
         if (representativeId !== undefined) {
             if (representativeId) {
                 if (!mongoose.Types.ObjectId.isValid(representativeId)) {
-                    return res.status(400).json({ status: false, message: 'Invalid representativeId' });
+                    return res.status(400).json({ status: false, message: 'المندوب المختار غير صالح' });
                 }
                 const rep = await Representative.findOne({ _id: representativeId, customerId: req.customerId, isActive: true });
                 if (!rep) {
@@ -603,7 +636,7 @@ exports.updateSaleInvoiceNoTx = async (req, res) => {
         if (clientId !== undefined) {
             if (clientId) {
                 if (!mongoose.Types.ObjectId.isValid(clientId)) {
-                    return res.status(400).json({ status: false, message: 'Invalid clientId' });
+                    return res.status(400).json({ status: false, message: 'العميل المختار غير صالح' });
                 }
                 const client = await mongoose.model('Client').findOne({ _id: clientId, customerId: req.customerId });
                 if (!client) {
@@ -633,18 +666,23 @@ exports.updateSaleInvoiceNoTx = async (req, res) => {
         item.quantity -= newQty;
         await item.save();
 
-        const total = newQty * Number(price);
-        const paidAmount = reqPaidAmount !== undefined ? Number(reqPaidAmount) : sale.paidAmount;
-        if (paidAmount > total) {
-            return res.status(400).json({ status: false, message: 'Paid amount cannot exceed total' });
+        const total = round2(newQty * Number(price));
+        const returnedAmountNoTx = round2(sale.returnedAmount || 0);
+        const netTotalNoTx = round2(total - returnedAmountNoTx);
+        const paidAmount = reqPaidAmount !== undefined ? round2(reqPaidAmount) : round2(sale.paidAmount || 0);
+        if (paidAmount > netTotalNoTx + 0.005) {
+            return res.status(400).json({
+                status: false,
+                message: `المبلغ المدفوع (${paidAmount.toFixed(2)}) أكبر من صافي الفاتورة بعد المرتجعات (${netTotalNoTx.toFixed(2)})`
+            });
         }
-        const paymentStatus = computePaymentStatus(total, paidAmount);
+        const paymentStatus = computePaymentStatus(netTotalNoTx, paidAmount);
 
         const before = sale.toObject();
 
         // ── تحديث رصيد العميل ──
-        const oldRemainingDebtNoTx = Number(before.total) - Number(before.paidAmount);
-        const newRemainingDebtNoTx = total - paidAmount;
+        const oldRemainingDebtNoTx = round2(Number(before.total) - Number(before.paidAmount) - Number(before.returnedAmount || 0));
+        const newRemainingDebtNoTx = round2(total - paidAmount - returnedAmountNoTx);
         const oldClientIdNoTx = before.clientId;
         const newClientIdNoTx = clientIdToSave;
         const clientChangedNoTx = String(oldClientIdNoTx || '') !== String(newClientIdNoTx || '');
@@ -673,9 +711,9 @@ exports.updateSaleInvoiceNoTx = async (req, res) => {
         }
 
         sale.quantity = newQty;
-        sale.price = Number(price);
+        sale.price = round2(price);
         sale.total = total;
-        sale.totalCost = newQty * Number(sale.costPrice || 0);
+        sale.totalCost = round2(newQty * Number(sale.costPrice || 0));
         sale.paidAmount = paidAmount;
         sale.paymentStatus = paymentStatus;
         sale.sellerName = resolvedSellerName;
@@ -751,7 +789,7 @@ exports.deleteSaleInvoice = async (req, res) => {
         }
 
         // تراجع رصيد العميل عند الحذف (الدين المتبقي يُعاد للحالة السابقة)
-        const remainingDebtOnDelete = Number(sale.total) - Number(sale.paidAmount);
+        const remainingDebtOnDelete = round2(Number(sale.total) - Number(sale.paidAmount) - Number(sale.returnedAmount || 0));
         if (sale.clientId && remainingDebtOnDelete > 0) {
             await mongoose.model('Client').updateOne(
                 { _id: sale.clientId, customerId: req.customerId },
@@ -810,7 +848,7 @@ exports.deleteSaleInvoiceNoTx = async (req, res) => {
         }
 
         // تراجع رصيد العميل عند الحذف
-        const remainingDebtOnDeleteNoTx = Number(sale.total) - Number(sale.paidAmount);
+        const remainingDebtOnDeleteNoTx = round2(Number(sale.total) - Number(sale.paidAmount) - Number(sale.returnedAmount || 0));
         if (sale.clientId && remainingDebtOnDeleteNoTx > 0) {
             await mongoose.model('Client').updateOne(
                 { _id: sale.clientId, customerId: req.customerId },
@@ -886,7 +924,7 @@ exports.getSalesByRepresentative = async (req, res) => {
 
         res.status(200).json({
             status: true,
-            message: 'Sales by representative',
+            message: 'مبيعات المندوب',
             data,
             pagination: {
                 total,
@@ -918,26 +956,31 @@ exports.addSaleInvoicePayment = async (req, res) => {
             return res.status(404).json({ status: false, message: 'الفاتورة غير موجودة', data: null });
         }
 
-        const remaining = Number(sale.total) - Number(sale.paidAmount || 0);
-        if (Number(amount) <= 0) {
+        const remaining = lineRemaining(sale);
+        const payAmount = round2(amount);
+        if (payAmount <= 0) {
             await session.abortTransaction();
             return res.status(400).json({ status: false, message: 'المبلغ يجب أن يكون أكبر من صفر', data: null });
         }
-        if (Number(amount) > remaining) {
+        if (payAmount > remaining + 0.005) {
             await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'المبلغ المدفوع أكبر من المتبقي', data: null });
+            return res.status(400).json({
+                status: false,
+                message: `المبلغ المدفوع (${payAmount.toFixed(2)}) أكبر من المتبقي (${remaining.toFixed(2)})`,
+                data: null
+            });
         }
 
         const before = sale.toObject();
-        const newPaidAmount = Number(sale.paidAmount || 0) + Number(amount);
+        const newPaidAmount = round2(Number(sale.paidAmount || 0) + payAmount);
         sale.paidAmount = newPaidAmount;
-        sale.paymentStatus = computePaymentStatus(sale.total, newPaidAmount);
+        sale.paymentStatus = computePaymentStatus(lineNetTotal(sale), newPaidAmount);
         await sale.save({ session });
 
         if (sale.clientId) {
             await Client.updateOne(
                 { _id: sale.clientId, customerId: req.customerId },
-                { $inc: { balance: -Number(amount) } },
+                { $inc: { balance: round2(-Number(amount)) } },
                 { session }
             );
         }
@@ -952,7 +995,7 @@ exports.addSaleInvoicePayment = async (req, res) => {
                     referenceType: 'SALE_INVOICE',
                     referenceId: sale._id,
                     details: {
-                        amount: Number(amount),
+                        amount: payAmount,
                         method: method || 'cash',
                         referenceNumber: referenceNumber || null,
                         note: note || null
@@ -1002,24 +1045,29 @@ exports.addSaleInvoicePaymentNoTx = async (req, res) => {
             return res.status(404).json({ status: false, message: 'الفاتورة غير موجودة', data: null });
         }
 
-        const remaining = Number(sale.total) - Number(sale.paidAmount || 0);
-        if (Number(amount) <= 0) {
+        const remaining = lineRemaining(sale);
+        const payAmount = round2(amount);
+        if (payAmount <= 0) {
             return res.status(400).json({ status: false, message: 'المبلغ يجب أن يكون أكبر من صفر', data: null });
         }
-        if (Number(amount) > remaining) {
-            return res.status(400).json({ status: false, message: 'المبلغ المدفوع أكبر من المتبقي', data: null });
+        if (payAmount > remaining + 0.005) {
+            return res.status(400).json({
+                status: false,
+                message: `المبلغ المدفوع (${payAmount.toFixed(2)}) أكبر من المتبقي (${remaining.toFixed(2)})`,
+                data: null
+            });
         }
 
         const before = sale.toObject();
-        const newPaidAmount = Number(sale.paidAmount || 0) + Number(amount);
+        const newPaidAmount = round2(Number(sale.paidAmount || 0) + payAmount);
         sale.paidAmount = newPaidAmount;
-        sale.paymentStatus = computePaymentStatus(sale.total, newPaidAmount);
+        sale.paymentStatus = computePaymentStatus(lineNetTotal(sale), newPaidAmount);
         await sale.save();
 
         if (sale.clientId) {
             await Client.updateOne(
                 { _id: sale.clientId, customerId: req.customerId },
-                { $inc: { balance: -Number(amount) } }
+                { $inc: { balance: round2(-Number(amount)) } }
             );
         }
 
@@ -1061,7 +1109,7 @@ exports.addSaleInvoiceGroup = async (req, res) => {
         if (representativeId) {
             if (!mongoose.Types.ObjectId.isValid(representativeId)) {
                 await session.abortTransaction();
-                return res.status(400).json({ status: false, message: 'Invalid representativeId', data: null });
+                return res.status(400).json({ status: false, message: 'المندوب المختار غير صالح', data: null });
             }
             const rep = await Representative.findOne({ _id: representativeId, customerId: req.customerId, isActive: true }).session(session);
             if (!rep) {
@@ -1077,7 +1125,7 @@ exports.addSaleInvoiceGroup = async (req, res) => {
         if (clientId) {
             if (!mongoose.Types.ObjectId.isValid(clientId)) {
                 await session.abortTransaction();
-                return res.status(400).json({ status: false, message: 'Invalid clientId', data: null });
+                return res.status(400).json({ status: false, message: 'العميل المختار غير صالح', data: null });
             }
             const clientExists = await mongoose.model('Client').findOne({ _id: clientId, customerId: req.customerId }).session(session);
             if (!clientExists) {
@@ -1112,29 +1160,37 @@ exports.addSaleInvoiceGroup = async (req, res) => {
             itemDocs[modelNum] = item;
         }
 
-        const totalGroupPrice = items.reduce((sum, line) => sum + (Number(line.quantity) * Number(line.price)), 0);
-        let remainingInitialPayment = Number(reqPaidAmount || 0);
+        const lineTotals = items.map((line) => round2(Number(line.quantity) * Number(line.price)));
+        const totalGroupPrice = round2(lineTotals.reduce((sum, v) => sum + v, 0));
+        const initialPayment = round2(reqPaidAmount || 0);
 
-        if (remainingInitialPayment > totalGroupPrice) {
+        if (initialPayment > totalGroupPrice + 0.005) {
             await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'Paid amount cannot exceed total', data: null });
+            return res.status(400).json({
+                status: false,
+                message: `المبلغ المدفوع (${initialPayment.toFixed(2)}) أكبر من إجمالي الفاتورة (${totalGroupPrice.toFixed(2)})`,
+                data: null
+            });
         }
+
+        // توزيع الدفعة المقدمة على السطور بنسبة قيمة كل سطر (مش كلها على أول سطر)
+        const initialAllocations = allocateProportional(initialPayment, lineTotals);
 
         const groupId = formatGroupId();
         const createdInvoices = [];
 
-        for (const line of items) {
+        for (let lineIndex = 0; lineIndex < items.length; lineIndex++) {
+            const line = items[lineIndex];
             const item = itemDocs[line.modelNumber];
             const lineQty = Number(line.quantity);
-            const linePrice = Number(line.price);
-            const lineTotal = lineQty * linePrice;
+            const linePrice = round2(line.price);
+            const lineTotal = lineTotals[lineIndex];
             const unitCost = item.costPrice || item.price || 0;
 
             item.quantity -= lineQty;
             await item.save({ session });
 
-            const linePaidAmount = Math.min(remainingInitialPayment, lineTotal);
-            remainingInitialPayment -= linePaidAmount;
+            const linePaidAmount = initialAllocations[lineIndex];
 
             const paymentStatus = computePaymentStatus(lineTotal, linePaidAmount);
 
@@ -1185,7 +1241,7 @@ exports.addSaleInvoiceGroup = async (req, res) => {
         }
 
         // تحديث رصيد العميل بإجمالي الدين للمجموعة (مرة واحدة فقط)
-        const groupRemainingDebt = Math.max(0, totalGroupPrice - Number(reqPaidAmount || 0));
+        const groupRemainingDebt = Math.max(0, round2(totalGroupPrice - initialPayment));
         if (clientIdToSave && groupRemainingDebt > 0) {
             await mongoose.model('Client').updateOne(
                 { _id: clientIdToSave, customerId: req.customerId },
@@ -1199,10 +1255,10 @@ exports.addSaleInvoiceGroup = async (req, res) => {
         const groupTotals = {
             subTotal: totalGroupPrice,
             grandTotal: totalGroupPrice,
-            paidAmount: Number(reqPaidAmount || 0),
-            remainingDebt: Math.max(0, totalGroupPrice - Number(reqPaidAmount || 0)),
+            paidAmount: initialPayment,
+            remainingDebt: Math.max(0, round2(totalGroupPrice - initialPayment)),
             itemCount: createdInvoices.length,
-            paymentStatus: computePaymentStatus(totalGroupPrice, Number(reqPaidAmount || 0))
+            paymentStatus: computePaymentStatus(totalGroupPrice, initialPayment)
         };
 
         return res.status(201).json({
@@ -1247,7 +1303,7 @@ exports.addSaleInvoiceGroupNoTx = async (req, res) => {
         let resolvedSellerName = sellerName;
         if (representativeId) {
             if (!mongoose.Types.ObjectId.isValid(representativeId)) {
-                return res.status(400).json({ status: false, message: 'Invalid representativeId', data: null });
+                return res.status(400).json({ status: false, message: 'المندوب المختار غير صالح', data: null });
             }
             const rep = await Representative.findOne({ _id: representativeId, customerId: req.customerId, isActive: true });
             if (!rep) {
@@ -1261,7 +1317,7 @@ exports.addSaleInvoiceGroupNoTx = async (req, res) => {
         let resolvedClientName = clientName;
         if (clientId) {
             if (!mongoose.Types.ObjectId.isValid(clientId)) {
-                return res.status(400).json({ status: false, message: 'Invalid clientId', data: null });
+                return res.status(400).json({ status: false, message: 'العميل المختار غير صالح', data: null });
             }
             const clientExists = await mongoose.model('Client').findOne({ _id: clientId, customerId: req.customerId });
             if (!clientExists) {
@@ -1293,28 +1349,36 @@ exports.addSaleInvoiceGroupNoTx = async (req, res) => {
             itemDocs[modelNum] = item;
         }
 
-        const totalGroupPrice = items.reduce((sum, line) => sum + (Number(line.quantity) * Number(line.price)), 0);
-        let remainingInitialPayment = Number(reqPaidAmount || 0);
+        const lineTotals = items.map((line) => round2(Number(line.quantity) * Number(line.price)));
+        const totalGroupPrice = round2(lineTotals.reduce((sum, v) => sum + v, 0));
+        const initialPayment = round2(reqPaidAmount || 0);
 
-        if (remainingInitialPayment > totalGroupPrice) {
-            return res.status(400).json({ status: false, message: 'Paid amount cannot exceed total', data: null });
+        if (initialPayment > totalGroupPrice + 0.005) {
+            return res.status(400).json({
+                status: false,
+                message: `المبلغ المدفوع (${initialPayment.toFixed(2)}) أكبر من إجمالي الفاتورة (${totalGroupPrice.toFixed(2)})`,
+                data: null
+            });
         }
+
+        // توزيع الدفعة المقدمة على السطور بنسبة قيمة كل سطر (مش كلها على أول سطر)
+        const initialAllocations = allocateProportional(initialPayment, lineTotals);
 
         const groupId = formatGroupId();
         const createdInvoices = [];
 
-        for (const line of items) {
+        for (let lineIndex = 0; lineIndex < items.length; lineIndex++) {
+            const line = items[lineIndex];
             const item = itemDocs[line.modelNumber];
             const lineQty = Number(line.quantity);
-            const linePrice = Number(line.price);
-            const lineTotal = lineQty * linePrice;
+            const linePrice = round2(line.price);
+            const lineTotal = lineTotals[lineIndex];
             const unitCost = item.costPrice || item.price || 0;
 
             item.quantity -= lineQty;
             await item.save();
 
-            const linePaidAmount = Math.min(remainingInitialPayment, lineTotal);
-            remainingInitialPayment -= linePaidAmount;
+            const linePaidAmount = initialAllocations[lineIndex];
 
             const paymentStatus = computePaymentStatus(lineTotal, linePaidAmount);
 
@@ -1354,7 +1418,7 @@ exports.addSaleInvoiceGroupNoTx = async (req, res) => {
         }
 
         // تحديث رصيد العميل بإجمالي الدين للمجموعة (مرة واحدة فقط)
-        const groupRemainingDebtNoTx = Math.max(0, totalGroupPrice - Number(reqPaidAmount || 0));
+        const groupRemainingDebtNoTx = Math.max(0, round2(totalGroupPrice - initialPayment));
         if (clientIdToSave && groupRemainingDebtNoTx > 0) {
             await mongoose.model('Client').updateOne(
                 { _id: clientIdToSave, customerId: req.customerId },
@@ -1365,10 +1429,10 @@ exports.addSaleInvoiceGroupNoTx = async (req, res) => {
         const groupTotals = {
             subTotal: totalGroupPrice,
             grandTotal: totalGroupPrice,
-            paidAmount: Number(reqPaidAmount || 0),
-            remainingDebt: Math.max(0, totalGroupPrice - Number(reqPaidAmount || 0)),
+            paidAmount: initialPayment,
+            remainingDebt: Math.max(0, round2(totalGroupPrice - initialPayment)),
             itemCount: createdInvoices.length,
-            paymentStatus: computePaymentStatus(totalGroupPrice, Number(reqPaidAmount || 0))
+            paymentStatus: computePaymentStatus(totalGroupPrice, initialPayment)
         };
 
         return res.status(201).json({
@@ -1399,32 +1463,35 @@ exports.addGroupPayment = async (req, res) => {
             return res.status(404).json({ status: false, message: 'مجموعة الفواتير غير موجودة', data: null });
         }
 
-        const totalRemaining = sales.reduce((sum, s) => sum + (Number(s.total) - Number(s.paidAmount || 0)), 0);
+        const totalRemaining = round2(sales.reduce((sum, s) => sum + lineRemaining(s), 0));
+        const groupPayAmount = round2(amount);
 
-        if (Number(amount) <= 0) {
+        if (groupPayAmount <= 0) {
             await session.abortTransaction();
             return res.status(400).json({ status: false, message: 'المبلغ يجب أن يكون أكبر من صفر', data: null });
         }
-        if (Number(amount) > totalRemaining) {
+        if (groupPayAmount > totalRemaining + 0.005) {
             await session.abortTransaction();
-            return res.status(400).json({ status: false, message: 'المبلغ المدفوع أكبر من المتبقي', data: null });
+            return res.status(400).json({
+                status: false,
+                message: `المبلغ المدفوع (${groupPayAmount.toFixed(2)}) أكبر من المتبقي على المجموعة (${totalRemaining.toFixed(2)})`,
+                data: null
+            });
         }
 
-        let paymentToDistribute = Number(amount);
+        // توزيع الدفعة على السطور بنسبة المتبقي على كل سطر، بحيث كل سطر يعكس نصيبه
+        const groupAllocations = allocateProportional(groupPayAmount, sales.map((s) => lineRemaining(s)));
         const updatedSales = [];
 
-        for (const s of sales) {
-            if (paymentToDistribute <= 0) break;
-            const sRemaining = Number(s.total) - Number(s.paidAmount || 0);
-            if (sRemaining <= 0) continue;
-
-            const currentPay = Math.min(paymentToDistribute, sRemaining);
-            paymentToDistribute -= currentPay;
+        for (let lineIndex = 0; lineIndex < sales.length; lineIndex++) {
+            const s = sales[lineIndex];
+            const currentPay = groupAllocations[lineIndex];
+            if (currentPay <= 0) continue;
 
             const before = s.toObject();
-            const newPaidAmount = Number(s.paidAmount || 0) + currentPay;
+            const newPaidAmount = round2(Number(s.paidAmount || 0) + currentPay);
             s.paidAmount = newPaidAmount;
-            s.paymentStatus = computePaymentStatus(s.total, newPaidAmount);
+            s.paymentStatus = computePaymentStatus(lineNetTotal(s), newPaidAmount);
             await s.save({ session });
             updatedSales.push(s);
 
@@ -1439,7 +1506,7 @@ exports.addGroupPayment = async (req, res) => {
                         referenceId: s._id,
                         details: {
                             amount: currentPay,
-                            groupTotalPayment: Number(amount),
+                            groupTotalPayment: groupPayAmount,
                             invoiceGroupId: groupId,
                             method: method || 'cash',
                             referenceNumber: referenceNumber || null,
@@ -1456,7 +1523,7 @@ exports.addGroupPayment = async (req, res) => {
         if (targetClientId) {
             await Client.updateOne(
                 { _id: targetClientId, customerId: req.customerId },
-                { $inc: { balance: -Number(amount) } },
+                { $inc: { balance: round2(-Number(amount)) } },
                 { session }
             );
         }
@@ -1464,13 +1531,13 @@ exports.addGroupPayment = async (req, res) => {
         await session.commitTransaction();
 
         const allSales = await SaleInvoice.find({ invoiceGroupId: groupId, customerId: req.customerId }).lean();
-        const totalGrand = allSales.reduce((sum, s) => sum + Number(s.total), 0);
-        const totalPaid = allSales.reduce((sum, s) => sum + Number(s.paidAmount || 0), 0);
+        const totalGrand = round2(allSales.reduce((sum, s) => sum + lineNetTotal(s), 0));
+        const totalPaid = round2(allSales.reduce((sum, s) => sum + Number(s.paidAmount || 0), 0));
 
         const groupTotals = {
             grandTotal: totalGrand,
             paidAmount: totalPaid,
-            remainingDebt: Math.max(0, totalGrand - totalPaid),
+            remainingDebt: Math.max(0, round2(totalGrand - totalPaid)),
             itemCount: allSales.length,
             paymentStatus: computePaymentStatus(totalGrand, totalPaid)
         };
@@ -1517,29 +1584,32 @@ exports.addGroupPaymentNoTx = async (req, res) => {
             return res.status(404).json({ status: false, message: 'مجموعة الفواتير غير موجودة', data: null });
         }
 
-        const totalRemaining = sales.reduce((sum, s) => sum + (Number(s.total) - Number(s.paidAmount || 0)), 0);
+        const totalRemaining = round2(sales.reduce((sum, s) => sum + lineRemaining(s), 0));
+        const groupPayAmount = round2(amount);
 
-        if (Number(amount) <= 0) {
+        if (groupPayAmount <= 0) {
             return res.status(400).json({ status: false, message: 'المبلغ يجب أن يكون أكبر من صفر', data: null });
         }
-        if (Number(amount) > totalRemaining) {
-            return res.status(400).json({ status: false, message: 'المبلغ المدفوع أكبر من المتبقي', data: null });
+        if (groupPayAmount > totalRemaining + 0.005) {
+            return res.status(400).json({
+                status: false,
+                message: `المبلغ المدفوع (${groupPayAmount.toFixed(2)}) أكبر من المتبقي على المجموعة (${totalRemaining.toFixed(2)})`,
+                data: null
+            });
         }
 
-        let paymentToDistribute = Number(amount);
+        // توزيع الدفعة على السطور بنسبة المتبقي على كل سطر، بحيث كل سطر يعكس نصيبه
+        const groupAllocations = allocateProportional(groupPayAmount, sales.map((s) => lineRemaining(s)));
 
-        for (const s of sales) {
-            if (paymentToDistribute <= 0) break;
-            const sRemaining = Number(s.total) - Number(s.paidAmount || 0);
-            if (sRemaining <= 0) continue;
-
-            const currentPay = Math.min(paymentToDistribute, sRemaining);
-            paymentToDistribute -= currentPay;
+        for (let lineIndex = 0; lineIndex < sales.length; lineIndex++) {
+            const s = sales[lineIndex];
+            const currentPay = groupAllocations[lineIndex];
+            if (currentPay <= 0) continue;
 
             const before = s.toObject();
-            const newPaidAmount = Number(s.paidAmount || 0) + currentPay;
+            const newPaidAmount = round2(Number(s.paidAmount || 0) + currentPay);
             s.paidAmount = newPaidAmount;
-            s.paymentStatus = computePaymentStatus(s.total, newPaidAmount);
+            s.paymentStatus = computePaymentStatus(lineNetTotal(s), newPaidAmount);
             await s.save();
 
             await AuditLog.create({
@@ -1551,7 +1621,7 @@ exports.addGroupPaymentNoTx = async (req, res) => {
                 referenceId: s._id,
                 details: {
                     amount: currentPay,
-                    groupTotalPayment: Number(amount),
+                    groupTotalPayment: groupPayAmount,
                     invoiceGroupId: groupId,
                     method: method || 'cash',
                     referenceNumber: referenceNumber || null,
@@ -1565,18 +1635,18 @@ exports.addGroupPaymentNoTx = async (req, res) => {
         if (targetClientId) {
             await Client.updateOne(
                 { _id: targetClientId, customerId: req.customerId },
-                { $inc: { balance: -Number(amount) } }
+                { $inc: { balance: round2(-Number(amount)) } }
             );
         }
 
         const allSales = await SaleInvoice.find({ invoiceGroupId: groupId, customerId: req.customerId }).lean();
-        const totalGrand = allSales.reduce((sum, s) => sum + Number(s.total), 0);
-        const totalPaid = allSales.reduce((sum, s) => sum + Number(s.paidAmount || 0), 0);
+        const totalGrand = round2(allSales.reduce((sum, s) => sum + lineNetTotal(s), 0));
+        const totalPaid = round2(allSales.reduce((sum, s) => sum + Number(s.paidAmount || 0), 0));
 
         const groupTotals = {
             grandTotal: totalGrand,
             paidAmount: totalPaid,
-            remainingDebt: Math.max(0, totalGrand - totalPaid),
+            remainingDebt: Math.max(0, round2(totalGrand - totalPaid)),
             itemCount: allSales.length,
             paymentStatus: computePaymentStatus(totalGrand, totalPaid)
         };
@@ -1606,14 +1676,14 @@ exports.getSaleInvoiceGroup = async (req, res) => {
             return res.status(404).json({ status: false, message: 'مجموعة الفواتير غير موجودة', data: null });
         }
 
-        const totalGrand = sales.reduce((sum, s) => sum + Number(s.total), 0);
-        const totalPaid = sales.reduce((sum, s) => sum + Number(s.paidAmount || 0), 0);
+        const totalGrand = round2(sales.reduce((sum, s) => sum + lineNetTotal(s), 0));
+        const totalPaid = round2(sales.reduce((sum, s) => sum + Number(s.paidAmount || 0), 0));
 
         const groupTotals = {
             subTotal: totalGrand,
             grandTotal: totalGrand,
             paidAmount: totalPaid,
-            remainingDebt: Math.max(0, totalGrand - totalPaid),
+            remainingDebt: Math.max(0, round2(totalGrand - totalPaid)),
             itemCount: sales.length,
             paymentStatus: computePaymentStatus(totalGrand, totalPaid)
         };

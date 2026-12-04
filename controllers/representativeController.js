@@ -33,7 +33,7 @@ exports.listRepresentatives = async (req, res) => {
 
         return res.status(200).json({
             status: true,
-            message: 'Representatives',
+            message: 'المناديب',
             data,
             pagination: {
                 total,
@@ -51,7 +51,7 @@ exports.getRepresentative = async (req, res) => {
     try {
         const { id } = req.params;
         if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'Invalid representative id', data: null });
+            return res.status(400).json({ status: false, message: 'المندوب المختار غير صالح', data: null });
         }
 
         const doc = await Representative.findOne({ _id: id, customerId: req.customerId }).lean();
@@ -59,7 +59,7 @@ exports.getRepresentative = async (req, res) => {
             return res.status(404).json({ status: false, message: 'المندوب غير موجود', data: null });
         }
 
-        return res.status(200).json({ status: true, message: 'Representative', data: doc });
+        return res.status(200).json({ status: true, message: 'المندوب', data: doc });
     } catch (error) {
         return res.status(500).json({ status: false, message: error.message, data: null });
     }
@@ -92,7 +92,7 @@ exports.updateRepresentative = async (req, res) => {
     try {
         const { id } = req.params;
         if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'Invalid representative id', data: null });
+            return res.status(400).json({ status: false, message: 'المندوب المختار غير صالح', data: null });
         }
 
         const doc = await Representative.findOne({ _id: id, customerId: req.customerId });
@@ -124,7 +124,7 @@ exports.deleteRepresentative = async (req, res) => {
     try {
         const { id } = req.params;
         if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'Invalid representative id', data: null });
+            return res.status(400).json({ status: false, message: 'المندوب المختار غير صالح', data: null });
         }
 
         const doc = await Representative.findOne({ _id: id, customerId: req.customerId });
@@ -147,7 +147,7 @@ exports.getRepresentativeCommissionReport = async (req, res) => {
         const { id } = req.params;
         const { from, to } = req.query;
         if (!mongoose.Types.ObjectId.isValid(id)) {
-            return res.status(400).json({ status: false, message: 'Invalid representative id', data: null });
+            return res.status(400).json({ status: false, message: 'المندوب المختار غير صالح', data: null });
         }
 
         const rep = await Representative.findOne({ _id: id, customerId: req.customerId }).lean();
@@ -197,7 +197,7 @@ exports.getRepresentativeCommissionReport = async (req, res) => {
 
         return res.status(200).json({
             status: true,
-            message: 'Commission Report Fetched',
+            message: 'تم جلب تقرير العمولات',
             data: {
                 representative: rep,
                 summary: {
