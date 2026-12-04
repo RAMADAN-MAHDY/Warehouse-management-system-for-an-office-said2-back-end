@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { cleanSearch, containsRegex } = require('../utils/search');
 const Client = require('../models/Client');
 const SaleInvoice = require('../models/SaleInvoice');
 const Return = require('../models/Return');
@@ -20,9 +21,9 @@ exports.listClients = async (req, res) => {
         if (includeInactive !== 'true') {
             filter.isActive = true;
         }
-        if (search) {
-            const q = normalizeName(search);
-            filter.nameNormalized = { $regex: q, $options: 'i' };
+        if (typeof search === 'string' && search) {
+            const q = normalizeName(cleanSearch(search));
+            if (q) filter.nameNormalized = containsRegex(q);
         }
 
         const [data, total] = await Promise.all([
