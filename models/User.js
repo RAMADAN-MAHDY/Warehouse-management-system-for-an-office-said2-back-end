@@ -29,6 +29,18 @@ const userSchema = new mongoose.Schema({
         minlength: 6,
         maxlength: 120
     },
+    email: {
+        type: String,
+        trim: true,
+        lowercase: true,
+        unique: true,
+        sparse: true, // الحسابات القديمة من غير إيميل ما تتعارضش على الـunique index
+        maxlength: 120
+    },
+    // استرجاع كلمة المرور: بنخزن هاش التوكن بس، مش التوكن نفسه
+    passwordResetTokenHash: { type: String, select: false },
+    passwordResetExpiresAt: { type: Date, select: false },
+    passwordResetRequestedAt: { type: Date, select: false },
     role: {
         type: String,
         enum: ['superadmin', 'admin', 'editor', 'viewer','owner'],

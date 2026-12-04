@@ -11,7 +11,7 @@ const generateToken = (id) => {
 
 exports.registerUser = async (req, res) => {
     try {
-        const { username, password, companyName ,role } = req.body;
+        const { username, password, companyName, email, role } = req.body;
 // console.log("----------------------------------------------");
 // console.log(role);
         const userExists = await User.findOne({ username });
@@ -19,10 +19,25 @@ exports.registerUser = async (req, res) => {
             return res.status(400).json({ status: false, message: 'اسم المستخدم موجود بالفعل', data: null });
         }
 
+        const normalizedEmail = email ? String(email).trim().toLowerCase() : undefined;
+        if (normalizedEmail) {
+            const emailExists = await User.findOne({ email: normalizedEmail });
+            if (emailExists) {
+                return res.status(400).json({ status: false, message: 'الإيميل مستخدم بالفعل', data: null });
+            }
+        }
+
         // توليد معرف عميل فريد
         const customerId = await generateUniqueCustomerId(User);
 
-        const user = await User.create({ username, password, customerId, companyName: companyName || '', role });
+        const user = await User.create({
+            username,
+            password,
+            customerId,
+            companyName: companyName || '',
+            role,
+            ...(normalizedEmail ? { email: normalizedEmail } : {}),
+        });
 
         // إنشاء اشتراك تجريبي مجاني لمدة شهر
         const endDate = new Date();

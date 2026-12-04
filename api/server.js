@@ -129,7 +129,17 @@ const apiLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// ليمتر أضيق لاسترجاع كلمة المرور (منع السبام)
+const forgotPasswordLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: process.env.NODE_ENV === 'test' ? 100000 : 3,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { status: false, message: 'حاولت كتير. جرّب تاني بعد ساعة.', data: null },
+});
+
 app.use('/api/auth', authLimiter);
+app.use('/api/auth/forgot-password', forgotPasswordLimiter);
 app.use('/api', apiLimiter);
 
 
