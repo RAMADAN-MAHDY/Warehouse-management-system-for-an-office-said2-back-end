@@ -12,6 +12,68 @@ const recalcWeightedAverageOnIn = ({ oldQty, oldAvgCost, inQty, inUnitCost }) =>
     return { newQty, newAvgCost: newAvg };
 };
 
+
+/**
+ * تطبيق تسوية على صنف: تحديث الكمية (ومتوسط التكلفة لو فيه unitCost) + سجل التسوية + حركة المخزون.
+ * بتتشارك مع أي مكان محتاج يسجّل تسوية (زي الرصيد الافتتاحي عند إضافة صنف)، عشان المنطق يفضل في مكان واحد.
+ * لو اتبعتت session كل الكتابة بتتم جواها (معاملة واحدة). بترمي خطأ بـ status=409 لو المخزون هيبقى سالب.
+ */
+exports.applyAdjustmentToItem = async ({ item, delta, unitCost, reason, date, userId }, session) => {
+    const opts = session ? { session } : {};
+    const qty = Number(delta);
+    const absQty = Math.abs(qty);
+    const newStock = Number(item.quantity) + qty;
+    if (newStock < 0) {
+        const err = new Error('لا يمكن أن يصبح المخزون سالباً');
+        err.status = 409;
+        throw err;
+    }
+
+    if (qty > 0 && unitCost !== undefined) {
+        const { newQty, newAvgCost } = recalcWeightedAverageOnIn({
+            oldQty: Number(item.quantity),
+            oldAvgCost: Number(item.costPrice),
+            inQty: absQty,
+            inUnitCost: Number(unitCost),
+        });
+        item.quantity = newQty;
+        item.costPrice = newAvgCost;
+    } else {
+        item.quantity = newStock;
+    }
+    await item.save(opts);
+
+    const adjDate = date ? new Date(date) : new Date();
+    const [created] = await InventoryAdjustment.create(
+        [{
+            customerId: item.customerId,
+            itemId: item._id,
+            qtyDelta: qty,
+            unitCost: unitCost !== undefined ? Number(unitCost) : undefined,
+            reason: reason || '',
+            date: adjDate,
+            createdBy: userId,
+        }],
+        opts
+    );
+
+    await StockMovement.create(
+        [{
+            customerId: item.customerId,
+            itemId: item._id,
+            qty: absQty,
+            direction: qty > 0 ? 'IN' : 'OUT',
+            reason: 'ADJUSTMENT',
+            referenceType: 'INVENTORY_ADJUSTMENT',
+            referenceId: created._id,
+            unitCost: unitCost !== undefined ? Number(unitCost) : undefined,
+            date: created.date,
+        }],
+        opts
+    );
+    return created;
+};
+
 exports.createInventoryAdjustment = async (req, res) => {
     const session = await mongoose.startSession();
     const runWithTransaction = async () => {

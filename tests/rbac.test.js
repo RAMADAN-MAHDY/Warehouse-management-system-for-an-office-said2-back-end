@@ -103,7 +103,8 @@ describe('403 للدور اللي مش من حقه', () => {
     it('admin بيكتب ويحذف عادي (مفيش كسر للشاشات)', async () => {
         const { token } = await makeUser('admin1', 'admin');
 
-        const created = await request(app).post('/api/items').set(auth(token)).send(newItem);
+        // بكمية صفر: الصنف اللي ليه حركة (زي الرصيد الافتتاحي) مبيتحذفش بالتصميم
+        const created = await request(app).post('/api/items').set(auth(token)).send({ ...newItem, quantity: 0 });
         expect(created.statusCode).toEqual(201);
 
         const updated = await request(app).put(`/api/items/${created.body.data._id}`).set(auth(token)).send({ price: 175 });

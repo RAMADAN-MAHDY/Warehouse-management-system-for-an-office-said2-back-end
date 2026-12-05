@@ -8,6 +8,7 @@ const SaleInvoice = require('../models/SaleInvoice');
 const PurchaseInvoice = require('../models/PurchaseInvoice');
 const StockMovement = require('../models/StockMovement');
 const Return = require('../models/Return');
+const { applyAdjustmentToItem } = require('./inventoryAdjustmentController');
 const { cleanSearch, containsRegex } = require('../utils/search');
 
 // حذف عنصر من قاعدة البيانات
@@ -184,23 +185,69 @@ exports.searchItems = async (req, res) => {
     }
 };
 
+// سبب التسوية التلقائية لما الصنف يتضاف بكمية (نفس الاسم الموجود في شاشة تسوية المخزون)
+const OPENING_BALANCE_REASON = 'رصيد افتتاحي';
+
 exports.addItem = async (req, res) => {
+    const { modelNumber, name, quantity, price, customer, costPrice, minQuantity, category } = req.body;
+    // الكمية اختيارية: لو مااتبعتتش أو صفر الصنف بيتضاف بصفر ومن غير أي حركة
+    const openingQty = Number(quantity) > 0 ? Number(quantity) : 0;
+    const itemData = {
+        modelNumber,
+        name,
+        quantity: 0, // الكمية بتدخل من التسوية بس، عشان كل كمية يبقى لها حركة وسبب
+        price: round2(price),
+        costPrice: round2(costPrice || 0),
+        customer,
+        minQuantity: minQuantity ?? 5,
+        category: category || undefined,
+        customerId: req.customerId // customerId تلقائي من بيانات المستخدم المسجّل
+    };
+    const adjustmentInput = (item) => ({
+        item,
+        delta: openingQty,
+        unitCost: item.costPrice,
+        reason: OPENING_BALANCE_REASON,
+        userId: req.user?._id,
+    });
+
+    const respond = async (itemId) => {
+        const fullItem = await Item.findById(itemId).lean();
+        return res.status(201).json({ status: true, message: 'تم إضافة الصنف بنجاح', data: fullItem });
+    };
+
     try {
-        const { modelNumber, name, quantity, price, customer, costPrice, minQuantity, category } = req.body;
-        // إضافة customerId تلقائياً من بيانات المستخدم المسجّل
-        const item = await Item.create({
-            modelNumber,
-            name,
-            quantity,
-            price: round2(price),
-            costPrice: round2(costPrice || 0),
-            customer,
-            minQuantity: minQuantity ?? 5,
-            category: category || undefined,
-            customerId: req.customerId
-        });
-        const fullItem = await Item.findById(item._id).lean();
-        res.status(201).json({ status: true, message: 'تم إضافة الصنف بنجاح', data: fullItem });
+        // من غير كمية: إنشاء عادي
+        if (openingQty === 0) {
+            const item = await Item.create(itemData);
+            return await respond(item._id);
+        }
+
+        // بكمية: الصنف + التسوية في معاملة واحدة (يا كله يا مفيش)
+        const session = await mongoose.startSession();
+        try {
+            let itemId;
+            await session.withTransaction(async () => {
+                const [item] = await Item.create([itemData], { session });
+                await applyAdjustmentToItem(adjustmentInput(item), session);
+                itemId = item._id;
+            });
+            return await respond(itemId);
+        } catch (txError) {
+            const msg = String(txError?.message || '');
+            if (!(msg.includes('Transaction numbers are only allowed') || msg.includes('replica set'))) throw txError;
+            // بيئة من غير replica set (تطوير محلي): نفّذ بالتتابع، ولو التسوية فشلت نمسح الصنف
+            const item = await Item.create(itemData);
+            try {
+                await applyAdjustmentToItem(adjustmentInput(item));
+            } catch (adjError) {
+                await Item.deleteOne({ _id: item._id });
+                throw adjError;
+            }
+            return await respond(item._id);
+        } finally {
+            session.endSession();
+        }
     } catch (error) {
         res.status(500).json({ status: false, message: error.message, data: null });
     }

@@ -11,11 +11,11 @@ const itemCreateSchema = Joi.object({
         'string.max': 'اسم الصنف لا يمكن أن يتجاوز 50 حرفاً',
         'any.required': 'اسم الصنف مطلوب'
     }),
-    quantity: Joi.number().min(0).max(1000000).required().messages({
+    // اختيارية: لو مااتكتبتش الصنف بيتضاف بصفر، ولو أكبر من صفر بتتسجل كتسوية «رصيد افتتاحي»
+    quantity: Joi.number().min(0).max(1000000).default(0).optional().messages({
         'number.base': 'الكمية يجب أن تكون رقماً',
         'number.min': 'الكمية لا يمكن أن تكون سالبة',
-        'number.max': 'الكمية لا يمكن أن تتجاوز 1,000,000',
-        'any.required': 'الكمية مطلوبة'
+        'number.max': 'الكمية لا يمكن أن تتجاوز 1,000,000'
     }),
     price: Joi.number().min(0).max(10000000).required().messages({
         'number.base': 'السعر يجب أن يكون رقماً',
