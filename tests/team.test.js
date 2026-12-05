@@ -2,6 +2,19 @@ const request = require('supertest');
 const app = require('../api/server');
 const dbHandler = require('./db-handler');
 const User = require('../models/User');
+const jwt = require('jsonwebtoken');
+
+// توكن سوبر أدمن للاختبارات (بدون تسجيل — السوبر أدمن مش بياخد اشتراك)
+async function superAdminToken() {
+    const sa = await User.create({
+        username: 'root_sa',
+        password: 'password123',
+        email: 'root_sa@test.com',
+        customerId: 'CUST-SA000001',
+        role: 'superadmin',
+    });
+    return jwt.sign({ id: sa._id }, process.env.JWT_SECRET, { expiresIn: '1h' });
+}
 
 beforeAll(async () => await dbHandler.connect(), 60000);
 afterEach(async () => await dbHandler.clearDatabase());
@@ -150,5 +163,68 @@ describe('إدارة أعضاء الفريق', () => {
             username: 'evil', email: 'evil@test.com', password: 'password123', role: 'superadmin',
         });
         expect(res.statusCode).toEqual(400);
+    });
+
+    it('السوبر أدمن ميقدرش يحذف عضو نهائيًا لو الشركة فيها أعضاء تانيين (حماية بيانات الشركة)', async () => {
+        const admin = await register('owner_h');
+        const member = await request(app).post('/api/team').set(auth(admin.token)).send({
+            username: 'member_h', email: 'member_h@test.com', password: 'password123', role: 'viewer',
+        });
+        const saToken = await superAdminToken();
+
+        const res = await request(app).delete(`/api/superadmin/users/${member.body.data._id}`)
+            .set(auth(saToken)).send({ reason: 'اختبار' });
+        expect(res.statusCode).toEqual(400);
+        expect(await User.findById(member.body.data._id)).not.toBeNull();
+
+        // بيانات الشركة لسه موجودة
+        const items = await request(app).get('/api/items').set(auth(admin.token));
+        expect(items.statusCode).toEqual(200);
+    });
+
+    it('السوبر أدمن ميقدرش ينزّل دور الأدمن الوحيد في شركة فيها أعضاء', async () => {
+        const admin = await register('owner_i');
+        await request(app).post('/api/team').set(auth(admin.token)).send({
+            username: 'member_i', email: 'member_i@test.com', password: 'password123', role: 'viewer',
+        });
+        const saToken = await superAdminToken();
+
+        const res = await request(app).put(`/api/superadmin/users/${admin.user._id}`)
+            .set(auth(saToken)).send({ role: 'viewer', reason: 'اختبار' });
+        expect(res.statusCode).toEqual(400);
+        expect((await User.findById(admin.user._id)).role).toEqual('admin');
+    });
+
+    it('إحصائيات النظام بتحسب الشركات مش المستخدمين', async () => {
+        const admin = await register('owner_j');
+        await request(app).post('/api/team').set(auth(admin.token)).send({
+            username: 'member_j', email: 'member_j@test.com', password: 'password123', role: 'editor',
+        });
+        const saToken = await superAdminToken();
+
+        const res = await request(app).get('/api/superadmin/stats').set(auth(saToken));
+        expect(res.statusCode).toEqual(200);
+        expect(res.body.data.users).toEqual(2);      // أدمن + عضو
+        expect(res.body.data.companies).toEqual(1);  // شركة واحدة
+    });
+
+    it('اسم الشركة بييجي من الأدمن مش من العضو (في /me واللوجين)', async () => {
+        const admin = await request(app).post('/api/auth/register').send({
+            email: 'owner_k@test.com', username: 'owner_k', password: 'password123', companyName: 'شركة النور',
+        });
+        expect(admin.statusCode).toEqual(201);
+
+        await request(app).post('/api/team').set(auth(admin.body.data.token)).send({
+            username: 'member_k', email: 'member_k@test.com', password: 'password123', role: 'editor',
+        });
+
+        const loginRes = await request(app).post('/api/auth/login').send({ username: 'member_k', password: 'password123' });
+        expect(loginRes.statusCode).toEqual(200);
+        expect(loginRes.body.data.user.companyName).toEqual('شركة النور');
+
+        const me = await request(app).get('/api/auth/me').set(auth(loginRes.body.data.token));
+        expect(me.statusCode).toEqual(200);
+        expect(me.body.data.companyName).toEqual('شركة النور');
+        expect(me.body.data.user.companyName).toEqual('شركة النور');
     });
 });
