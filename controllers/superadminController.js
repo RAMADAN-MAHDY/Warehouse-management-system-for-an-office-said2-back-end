@@ -70,6 +70,7 @@ exports.getSystemStats = async (req, res) => {
     try {
         const [
             totalUsers,
+            companyIds,
             activeSubscriptions,
             totalRevenue,
             totalItems,
@@ -77,6 +78,8 @@ exports.getSystemStats = async (req, res) => {
             latestPendingPayments
         ] = await Promise.all([
             User.countDocuments({ role: { $ne: 'superadmin' } }),
+            // عدد الشركات = عدد الـcustomerId المختلفة (الشركة ممكن يكون فيها أكتر من مستخدم)
+            User.distinct('customerId', { role: { $ne: 'superadmin' } }),
             Subscription.countDocuments({ status: 'active' }),
             Transaction.aggregate([
                 { $match: { status: 'completed' } },
@@ -93,10 +96,20 @@ exports.getSystemStats = async (req, res) => {
                         from: 'users',
                         localField: 'customerId',
                         foreignField: 'customerId',
-                        as: 'user'
+                        as: 'companyUsers'
                     }
                 },
-                { $unwind: { path: '$user', preserveNullAndEmptyArrays: true } },
+                // بنفضّل صاحب الشركة (admin) في العرض، ولو مفيش ناخد أول عضو
+                {
+                    $addFields: {
+                        user: {
+                            $ifNull: [
+                                { $first: { $filter: { input: '$companyUsers', as: 'u', cond: { $eq: ['$$u.role', 'admin'] } } } },
+                                { $first: '$companyUsers' }
+                            ]
+                        }
+                    }
+                },
                 {
                     $project: {
                         _id: 1,
@@ -115,6 +128,7 @@ exports.getSystemStats = async (req, res) => {
             status: true,
             data: {
                 users: totalUsers,
+                companies: companyIds.length,
                 activeSubscriptions,
                 revenue: totalRevenue[0]?.total || 0,
                 items: totalItems,
@@ -182,6 +196,18 @@ exports.updateUserStatus = async (req, res) => {
         const oldStatus = user.isBanned;
         const oldRole = user.role;
 
+        // لو بننزّل دور الأدمن، لازم يفضل أدمن تاني في نفس الشركة (وإلا الشركة مش هتقدر تدير فريقها)
+        if (role && user.role === 'admin' && role !== 'admin') {
+            const companyUsers = await User.countDocuments({ customerId: user.customerId });
+            const otherAdmins = await User.countDocuments({ customerId: user.customerId, role: 'admin', _id: { $ne: user._id } });
+            if (companyUsers > 1 && otherAdmins === 0) {
+                return res.status(400).json({
+                    status: false,
+                    message: 'الحساب ده هو الأدمن الوحيد في شركة فيها أعضاء تانيين. عيّن أدمن تاني الأول قبل ما تنزّل دوره.'
+                });
+            }
+        }
+
         if (isBanned !== undefined) user.isBanned = isBanned;
         if (role) user.role = role;
 
@@ -227,6 +253,16 @@ exports.deleteUserPermanently = async (req, res) => {
         if (user.role === 'superadmin') return res.status(403).json({ status: false, message: 'لا يمكن حذف حساب سوبر أدمن' });
 
         const cid = user.customerId;
+
+        // الحذف النهائي بيمسح بيانات الشركة كلها بالـcustomerId.
+        // لو الشركة فيها أكتر من مستخدم، الحذف هنا هيضيّع بيانات باقي الأعضاء — فبنمنعه.
+        const companyUsers = await User.countDocuments({ customerId: cid });
+        if (companyUsers > 1) {
+            return res.status(400).json({
+                status: false,
+                message: 'الحساب ده عضو في شركة فيها مستخدمين تانيين. شيل وصوله من صفحة «المستخدمون» عند الأدمن، أو احذف باقي أعضاء الشركة الأول لو عايز تمسح الشركة كلها.'
+            });
+        }
 
         // تنفيذ الحذف المتسلسل لجميع البيانات المرتبطة بالكود التعريفي للعميل (customerId)
         // نقوم بتنفيذ العمليات بشكل متتابع لضمان أقصى درجات التوافق مع مختلف إصدارات وإعدادات MongoDB
