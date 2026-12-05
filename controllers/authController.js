@@ -5,8 +5,8 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { generateUniqueCustomerId } = require('../utils/generateCustomerId');
 
-const generateToken = (id) => {
-    return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: '7d' });
+const generateToken = (id, tokenVersion = 0) => {
+    return jwt.sign({ id, v: Number(tokenVersion) || 0 }, process.env.JWT_SECRET, { expiresIn: '7d' });
 };
 
 exports.registerUser = async (req, res) => {
@@ -58,7 +58,7 @@ exports.registerUser = async (req, res) => {
             }
         });
 
-        const token = generateToken(user._id);
+        const token = generateToken(user._id, user.tokenVersion);
 
         return res.status(201).json({
             status: true,
@@ -87,7 +87,7 @@ exports.loginUser = async (req, res) => {
             return res.status(400).json({ status: false, message: 'اسم المستخدم أو كلمة المرور غير صحيحة', data: null });
         }
 
-        const token = generateToken(user._id);
+        const token = generateToken(user._id, user.tokenVersion);
 
         // العضو بياخد اسم شركة صاحب الشركة (مش اسمه هو)
         const userJson = user.toJSON();
@@ -133,5 +133,13 @@ exports.getMe = async (req, res) => {
 };
 
 exports.logoutUser = async (req, res) => {
-    res.json({ status: true, message: 'تم تسجيل الخروج' });
+    try {
+        // بنزوّد رقم نسخة التوكن، فأي توكن قديم بيرجع 401 بعد الخروج
+        if (req.user && req.user._id) {
+            await User.updateOne({ _id: req.user._id }, { $inc: { tokenVersion: 1 } });
+        }
+        return res.json({ status: true, message: 'تم تسجيل الخروج' });
+    } catch (error) {
+        return res.status(500).json({ status: false, message: error.message });
+    }
 };

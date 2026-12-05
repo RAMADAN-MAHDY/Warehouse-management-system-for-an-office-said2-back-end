@@ -9,6 +9,9 @@ const AuditLog = require('../models/AuditLog');
 const Return = require('../models/Return');
 const { computePaymentStatus } = require('../utils/paymentStatus');
 const { round2, allocateProportional } = require('../utils/money');
+const { nextSaleInvoiceNumber, currentSaleInvoiceNumber, COUNTER_KEY } = require('../utils/invoiceNumbering');
+const { withTransactionRetry } = require('../utils/retryTransaction');
+const Counter = require('../models/Counter');
 const { cleanSearch, containsRegex } = require('../utils/search');
 const mongoose = require('mongoose');
 const { checkAndNotifyLowStock } = require('./notificationController');
@@ -159,6 +162,7 @@ exports.addSaleInvoice = async (req, res) => {
             [
                 {
                     customerId: req.customerId,
+                    invoiceNumber: await nextSaleInvoiceNumber(req.customerId, session),
                     modelNumber,
                     name,
                     quantity,
@@ -287,6 +291,7 @@ exports.addSaleInvoiceNoTx = async (req, res) => {
 
         const created = await SaleInvoice.create({
             customerId: req.customerId,
+            invoiceNumber: await nextSaleInvoiceNumber(req.customerId),
             modelNumber,
             name,
             quantity,
@@ -1260,6 +1265,7 @@ exports.addSaleInvoiceGroup = async (req, res) => {
                 [
                     {
                         customerId: req.customerId,
+                        invoiceNumber: await nextSaleInvoiceNumber(req.customerId, session),
                         modelNumber: line.modelNumber,
                         name: line.name,
                         quantity: lineQty,
@@ -1449,6 +1455,7 @@ exports.addSaleInvoiceGroupNoTx = async (req, res) => {
 
             const created = await SaleInvoice.create({
                 customerId: req.customerId,
+                invoiceNumber: await nextSaleInvoiceNumber(req.customerId),
                 modelNumber: line.modelNumber,
                 name: line.name,
                 quantity: lineQty,
@@ -1764,3 +1771,46 @@ exports.getSaleInvoiceGroup = async (req, res) => {
         return res.status(500).json({ status: false, message: error.message, data: null });
     }
 };
+
+
+// ===== ترقيم فواتير البيع القديمة =====
+// بيرقّم فواتير الشركة اللي لسه من غير رقم بالترتيب الزمني، وبيظبط العدّاد على آخر رقم (idempotent)
+exports.backfillSaleInvoiceNumbers = async (req, res) => {
+    try {
+        const missing = await SaleInvoice.find({
+            customerId: req.customerId,
+            $or: [{ invoiceNumber: null }, { invoiceNumber: { $exists: false } }],
+        })
+            .sort({ createdAt: 1, _id: 1 })
+            .select('_id')
+            .lean();
+
+        let seq = await currentSaleInvoiceNumber(req.customerId);
+        const startSeq = seq;
+        for (const doc of missing) {
+            seq += 1;
+            await SaleInvoice.updateOne(
+                { _id: doc._id, customerId: req.customerId },
+                { $set: { invoiceNumber: seq } }
+            );
+        }
+        if (seq > startSeq) {
+            await Counter.updateOne(
+                { customerId: req.customerId, key: COUNTER_KEY },
+                { $max: { seq } },
+                { upsert: true }
+            );
+        }
+        return res.status(200).json({
+            status: true,
+            message: missing.length ? `تم ترقيم ${missing.length} فاتورة` : 'كل الفواتير مرقّمة بالفعل',
+            data: { numbered: missing.length, lastNumber: seq },
+        });
+    } catch (error) {
+        return res.status(500).json({ status: false, message: error.message, data: null });
+    }
+};
+
+// إعادة المحاولة تلقائيًا عند تعارض الكتابة على مسارات المعاملات
+exports.addSaleInvoice = withTransactionRetry(exports.addSaleInvoice);
+exports.addSaleInvoiceGroup = withTransactionRetry(exports.addSaleInvoiceGroup);

@@ -15,7 +15,8 @@ const {
     addSaleInvoicePayment,
     addSaleInvoiceGroup,
     addGroupPayment,
-    getSaleInvoiceGroup
+    getSaleInvoiceGroup,
+    backfillSaleInvoiceNumbers
 } = require('../controllers/saleController');
 const validate = require('../middleware/validateMiddleware');
 const {
@@ -38,6 +39,8 @@ router.get('/representative/:representativeId', getSalesByRepresentative);
 router.get('/group/:groupId', getSaleInvoiceGroup);
 router.post('/group', authorize('admin', 'editor'), checkLimit('sales'), validate(addSaleGroupSchema), addSaleInvoiceGroup);
 router.post('/group/:groupId/payment', authorize('admin', 'editor'), validate(addGroupPaymentSchema), addGroupPayment);
+// ترقيم الفواتير القديمة للشركة بالترتيب الزمني (مرة واحدة، idempotent)
+router.post('/backfill-numbers', authorize('admin'), backfillSaleInvoiceNumbers);
 router.get('/:id/audit-logs', getSaleInvoiceAuditLogs);
 router.post('/:id/payment', authorize('admin', 'editor'), validate(addSaleInvoicePaymentSchema), addSaleInvoicePayment);
 router.post('/', authorize('admin', 'editor'), checkLimit('sales'), validate(saleSchema), addSaleInvoice);

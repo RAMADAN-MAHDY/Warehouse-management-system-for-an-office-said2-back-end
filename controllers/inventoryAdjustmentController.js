@@ -3,6 +3,7 @@ const InventoryAdjustment = require('../models/InventoryAdjustment');
 const Item = require('../models/Item');
 const StockMovement = require('../models/StockMovement');
 const { checkAndNotifyLowStock } = require('./notificationController');
+const { withTransactionRetry } = require('../utils/retryTransaction');
 
 const recalcWeightedAverageOnIn = ({ oldQty, oldAvgCost, inQty, inUnitCost }) => {
     const oldTotal = oldQty * oldAvgCost;
@@ -281,3 +282,6 @@ exports.listInventoryAdjustments = async (req, res) => {
         res.status(500).json({ status: false, message: error.message, data: null });
     }
 };
+
+// إعادة المحاولة تلقائيًا عند تعارض الكتابة على مسار المعاملة
+exports.createInventoryAdjustment = withTransactionRetry(exports.createInventoryAdjustment);

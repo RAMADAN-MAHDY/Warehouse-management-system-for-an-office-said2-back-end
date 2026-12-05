@@ -44,9 +44,20 @@ const saleInvoiceSchema = new mongoose.Schema({
         index: true,
         default: null,
     },
+    // رقم الفاتورة المسلسل لكل شركة (بيتولّد من عدّاد ذري وقت الإنشاء)
+    invoiceNumber: {
+        type: Number,
+        default: null,
+    },
 }, { timestamps: true });
 
 saleInvoiceSchema.index({ customerId: 1, createdAt: -1 });
+
+// رقم الفاتورة ما يتكررش جوه نفس الشركة (partial عشان الفواتير القديمة اللي لسه من غير رقم)
+saleInvoiceSchema.index(
+    { customerId: 1, invoiceNumber: 1 },
+    { unique: true, partialFilterExpression: { invoiceNumber: { $type: 'number' } } }
+);
 
 // إجمالي السطر بعد خصم المرتجعات
 saleInvoiceSchema.virtual('netTotal').get(function () {

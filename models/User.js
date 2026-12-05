@@ -50,6 +50,11 @@ const userSchema = new mongoose.Schema({
     isBanned: {
         type: Boolean,
         default: false
+    },
+    // نسخة التوكن: بتزيد عند تسجيل الخروج فبيلغي أي توكن قديم
+    tokenVersion: {
+        type: Number,
+        default: 0
     }
 }, { timestamps: true });
 

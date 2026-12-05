@@ -27,7 +27,7 @@ const {
 
 router.post('/register', validate(registerSchema), registerUser);
 router.post('/login', validate(loginSchema), loginUser);
-router.post('/logout', logoutUser);
+router.post('/logout', protect, logoutUser);
 router.get('/me', protect, getMe);
 
 // استرجاع كلمة المرور

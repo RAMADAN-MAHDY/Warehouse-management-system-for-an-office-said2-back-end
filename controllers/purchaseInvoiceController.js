@@ -8,6 +8,7 @@ const exportExcel = require('../utils/exportExcel');
 const PurchaseInvoicePayment = require('../models/PurchaseInvoicePayment');
 const { computePaymentStatus } = require('../utils/paymentStatus');
 const { cleanSearch, containsRegex } = require('../utils/search');
+const { withTransactionRetry } = require('../utils/retryTransaction');
 
 const formatInvoiceNumber = () => {
     const now = new Date();
@@ -822,3 +823,6 @@ exports.exportPurchaseInvoicesToExcel = async (req, res) => {
         res.status(500).json({ status: false, message: error.message });
     }
 };
+
+// إعادة المحاولة تلقائيًا عند تعارض الكتابة على مسار المعاملة
+exports.createPurchaseInvoice = withTransactionRetry(exports.createPurchaseInvoice);

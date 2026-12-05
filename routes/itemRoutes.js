@@ -16,7 +16,9 @@ const {
     restoreItem,
     updateExpense,
     deleteExpense,
-    getItemMovements
+    getItemMovements,
+    getDuplicateModelNumbers,
+    enableModelUniqueIndex
 } = require('../controllers/itemController');
 const validate = require('../middleware/validateMiddleware');
 const { itemCreateSchema, itemUpdateSchema, expenseSchema } = require('../validations/itemValidation');
@@ -30,6 +32,9 @@ router.get('/', getAllItems);
 router.get('/low-stock', getLowStockItems);
 router.get('/low-stock/export', exportLowStockToExcel);
 router.get('/search', searchItems);
+// تقرير التكرارات وتفعيل الفهرس الفريد (لصاحب الشركة بس)
+router.get('/duplicate-models', authorize('admin'), getDuplicateModelNumbers);
+router.post('/enable-model-unique-index', authorize('admin'), enableModelUniqueIndex);
 router.get('/:id/movements', getItemMovements);
 router.post('/', authorize('admin', 'editor'), checkLimit('items'), validate(itemCreateSchema), addItem);
 router.put('/:id', authorize('admin', 'editor'), validate(itemUpdateSchema), updateItem);

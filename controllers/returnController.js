@@ -7,6 +7,7 @@ const Client = require('../models/Client');
 const { computePaymentStatus } = require('../utils/paymentStatus');
 const { round2 } = require('../utils/money');
 const mongoose = require('mongoose');
+const { withTransactionRetry } = require('../utils/retryTransaction');
 
 // Mongoose: تمرير session اختياري (لو مفيش transaction شغالة بنكمل من غيرها)
 const withSession = (session) => (session ? { session } : {});
@@ -363,3 +364,6 @@ exports.deleteReturn = async (req, res) => {
         return res.status(500).json({ status: false, message: error.message });
     }
 };
+
+// إعادة المحاولة تلقائيًا عند تعارض الكتابة على مسار المعاملة
+exports.addReturn = withTransactionRetry(exports.addReturn);

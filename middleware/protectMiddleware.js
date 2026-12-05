@@ -19,6 +19,11 @@ const protectMiddleware = async (req, res, next) => {
         req.user = await User.findById(decoded.id).select('-password');
         if (!req.user) throw new Error('User not found');
         
+        // أي توكن اتولد قبل آخر تسجيل خروج بيبقى لاغي
+        if (Number(decoded.v || 0) !== Number(req.user.tokenVersion || 0)) {
+            return res.status(401).json({ status: false, message: 'انتهت الجلسة، يرجى تسجيل الدخول من جديد', data: null });
+        }
+
         if (req.user.isBanned) {
             return res.status(403).json({ status: false, message: 'تم حظر حسابك. يرجى التواصل مع الإدارة.', data: null });
         }

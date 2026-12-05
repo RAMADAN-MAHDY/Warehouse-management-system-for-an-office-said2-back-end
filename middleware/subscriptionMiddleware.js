@@ -5,6 +5,9 @@ const Purchase = require('../models/Purchase');
 const Expense = require('../models/Expense');
 const { resolveEffectiveLimits } = require('../utils/planLimits');
 
+// القراءة والتصدير مسموحين حتى لو الاشتراك منتهي — المنع على الكتابة بس
+const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
 /**
  * Middleware للتحقق من حالة الاشتراك قبل تنفيذ العمليات الحساسة
  */
@@ -18,6 +21,7 @@ const checkSubscription = async (req, res, next) => {
         const subscription = await Subscription.findOne({ customerId: req.customerId });
 
         if (!subscription) {
+            if (READ_ONLY_METHODS.has(req.method)) return next();
             return res.status(402).json({
                 status: false,
                 message: 'لا يوجد اشتراك نشط لهذا الحساب. يرجى الاشتراك للمتابعة.',
@@ -31,6 +35,10 @@ const checkSubscription = async (req, res, next) => {
             if (subscription.status !== 'expired') {
                 subscription.status = 'expired';
                 await subscription.save();
+            }
+            if (READ_ONLY_METHODS.has(req.method)) {
+                req.subscription = subscription;
+                return next();
             }
             return res.status(402).json({
                 status: false,

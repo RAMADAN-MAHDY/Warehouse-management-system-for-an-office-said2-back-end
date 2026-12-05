@@ -133,6 +133,74 @@ exports.getAllItems = async (req, res) => {
     }
 };
 
+// تقرير تكرار أرقام الموديل جوه الشركة (قراءة فقط)
+// بيستخدم قبل تفعيل الفهرس الفريد عشان صاحب الشركة يشوف التكرارات الموجودة الأول
+exports.getDuplicateModelNumbers = async (req, res) => {
+    try {
+        const rows = await Item.aggregate([
+            { $match: { customerId: req.customerId } },
+            {
+                $group: {
+                    _id: '$modelNumber',
+                    count: { $sum: 1 },
+                    items: {
+                        $push: {
+                            id: '$_id',
+                            name: '$name',
+                            archived: '$archived',
+                            quantity: '$quantity',
+                            createdAt: '$createdAt',
+                        },
+                    },
+                },
+            },
+            { $match: { count: { $gt: 1 } } },
+            { $sort: { count: -1, _id: 1 } },
+        ]);
+        const data = rows.map((r) => ({ modelNumber: r._id, count: r.count, items: r.items }));
+        return res.status(200).json({ status: true, message: 'تقرير تكرار أرقام الموديل', data });
+    } catch (error) {
+        return res.status(500).json({ status: false, message: error.message, data: null });
+    }
+};
+
+// تفعيل الفهرس الفريد على (customerId + modelNumber)
+// مش بيتفعل تلقائي: لازم طلب من صاحب الشركة، ولو فيه تكرار بيرفض ويرجع القايمة من غير أي تعديل في الداتا
+exports.enableModelUniqueIndex = async (req, res) => {
+    try {
+        const duplicates = await Item.aggregate([
+            { $match: { customerId: req.customerId } },
+            { $group: { _id: '$modelNumber', count: { $sum: 1 } } },
+            { $match: { count: { $gt: 1 } } },
+            { $sort: { count: -1, _id: 1 } },
+        ]);
+
+        if (duplicates.length > 0) {
+            return res.status(409).json({
+                status: false,
+                message: `مش ممكن تفعيل الفهرس الفريد: فيه ${duplicates.length} رقم موديل متكرر جوه الشركة. راجع التكرارات الأول.`,
+                data: duplicates.map((d) => ({ modelNumber: d._id, count: d.count })),
+            });
+        }
+
+        const indexes = await Item.collection.indexes();
+        const existing = indexes.find(
+            (ix) => ix.key && ix.key.customerId === 1 && ix.key.modelNumber === 1 && ix.unique
+        );
+        if (existing) {
+            return res.status(200).json({ status: true, message: 'الفهرس الفريد مفعّل بالفعل', data: { index: existing.name } });
+        }
+
+        const name = await Item.collection.createIndex(
+            { customerId: 1, modelNumber: 1 },
+            { unique: true, name: 'uniq_customer_modelNumber' }
+        );
+        return res.status(200).json({ status: true, message: 'تم تفعيل الفهرس الفريد على رقم الموديل', data: { index: name } });
+    } catch (error) {
+        return res.status(500).json({ status: false, message: error.message, data: null });
+    }
+};
+
 exports.getLowStockItems = async (req, res) => {
     try {
         const { page = 1, limit = 10, category, minDeficit, maxDeficit } = req.query;
@@ -259,6 +327,18 @@ exports.addItem = async (req, res) => {
     };
 
     try {
+        // الموديل هو مفتاح الصنف في الفواتير، فلازم يكون فريد جوه الشركة
+        const duplicate = await Item.findOne({ customerId: req.customerId, modelNumber: itemData.modelNumber })
+            .select('name modelNumber')
+            .lean();
+        if (duplicate) {
+            return res.status(409).json({
+                status: false,
+                message: `في صنف تاني بنفس رقم الموديل (${duplicate.modelNumber}) واسمه "${duplicate.name}". رقم الموديل لازم يكون مختلف لكل صنف.`,
+                data: null
+            });
+        }
+
         // من غير كمية: إنشاء عادي
         if (openingQty === 0) {
             const item = await Item.create(itemData);
@@ -310,7 +390,24 @@ exports.updateItem = async (req, res) => {
                 });
             }
         }
-        if (modelNumber !== undefined) updateFields.modelNumber = modelNumber;
+        if (modelNumber !== undefined) {
+            // منع تغيير الموديل لموديل موجود بالفعل في نفس الشركة
+            const duplicate = await Item.findOne({
+                customerId: req.customerId,
+                modelNumber,
+                _id: { $ne: req.params.id }
+            })
+                .select('name modelNumber')
+                .lean();
+            if (duplicate) {
+                return res.status(409).json({
+                    status: false,
+                    message: `في صنف تاني بنفس رقم الموديل (${duplicate.modelNumber}) واسمه "${duplicate.name}". رقم الموديل لازم يكون مختلف لكل صنف.`,
+                    data: null
+                });
+            }
+            updateFields.modelNumber = modelNumber;
+        }
         if (name !== undefined) updateFields.name = name;
         if (price !== undefined) updateFields.price = round2(price);
         if (customer !== undefined) updateFields.customer = customer;

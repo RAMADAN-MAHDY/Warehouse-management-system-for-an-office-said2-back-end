@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const { cleanSearch, containsRegex } = require('../utils/search');
 const Representative = require('../models/Representative');
+const { round2 } = require('../utils/money');
 
 const normalizeName = (value) => {
     const str = String(value || '').trim();
@@ -171,6 +172,7 @@ exports.getRepresentativeCommissionReport = async (req, res) => {
         const sales = await SaleInvoice.find(filter).sort({ createdAt: -1 }).populate('clientId').lean();
 
         let totalSales = 0;
+        let totalNetSales = 0;
         let totalPaid = 0;
         let totalRemaining = 0;
         let totalCommission = 0;
@@ -179,20 +181,26 @@ exports.getRepresentativeCommissionReport = async (req, res) => {
         const rate = (rep.commissionRate || 0) / 100;
 
         const detailedSales = sales.map(sale => {
-            const comm = sale.total * rate;
-            const collectedComm = sale.paidAmount * rate;
-            
-            totalSales += sale.total;
-            totalPaid += sale.paidAmount;
-            totalRemaining += (sale.total - sale.paidAmount);
+            // العمولة بتتحسب على الصافي بعد المرتجع، والمتبقي بيطابق رصيد العميل الحقيقي
+            const netTotal = round2(Number(sale.total || 0) - Number(sale.returnedAmount || 0));
+            const paid = Math.min(round2(Number(sale.paidAmount || 0)), netTotal);
+            const remaining = round2(netTotal - paid);
+            const comm = round2(netTotal * rate);
+            const collectedComm = round2(paid * rate);
+
+            totalSales += Number(sale.total || 0);
+            totalNetSales += netTotal;
+            totalPaid += paid;
+            totalRemaining += remaining;
             totalCommission += comm;
             collectedCommission += collectedComm;
 
             return {
                 ...sale,
+                netTotal,
                 commission: comm,
                 collectedCommission: collectedComm,
-                remainingAmount: sale.total - sale.paidAmount
+                remainingAmount: remaining
             };
         });
 
@@ -203,6 +211,7 @@ exports.getRepresentativeCommissionReport = async (req, res) => {
                 representative: rep,
                 summary: {
                     totalSales,
+                    totalNetSales,
                     totalPaid,
                     totalRemaining,
                     totalCommission,
