@@ -4,10 +4,11 @@ const bcrypt = require('bcryptjs');
 const userSchema = new mongoose.Schema({
     customerId: {
         type: String,
-        unique: true,
+        // مفيش unique: الشركة الواحدة ممكن يكون فيها أكتر من مستخدم (صاحب الشركة + أعضاء فريقه)
+        // كلهم بنفس الـcustomerId، وبالتالي بيشوفوا نفس البيانات
         index: true,
-        required: true, // تم إضافة هذا السطر لضمان وجود customerId لكل مستخدم
-        // يُولَّد تلقائياً في authController عند التسجيل
+        required: true,
+        // أول حساب في الشركة بيتولّد له customerId جديد في authController، وأي عضو بياخد customerId الأدمن
     },
     username: {
         type: String,

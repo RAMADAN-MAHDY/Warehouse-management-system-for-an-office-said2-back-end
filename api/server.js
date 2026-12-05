@@ -211,6 +211,8 @@ app.use('/api/clients', protect, tenantMiddleware, checkSubscription, require('.
 app.use('/api/subscription', require('../routes/subscriptionRoutes'));
 app.use('/api/superadmin', require('../routes/superadminRoutes'));
 app.use('/api/notifications', require('../routes/notificationRoutes'));
+// إدارة أعضاء الفريق: للأدمن بس، ومتفلترة بالـcustomerId جوه الراوتر نفسه
+app.use('/api/team', protect, tenantMiddleware, require('../routes/teamRoutes'));
 
 
 /* ===========================
