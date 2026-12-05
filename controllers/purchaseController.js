@@ -50,6 +50,9 @@ exports.create = async (req, res) => {
         if (!item) {
             return res.status(404).json({ status: false, message: 'الصنف غير موجود، يرجى إضافته أولاً', data: null });
         }
+        if (item.archived) {
+            return res.status(400).json({ status: false, message: `الصنف (${item.name} - ${item.modelNumber}) مؤرشف، مش ممكن تستخدمه في عملية جديدة.`, data: null });
+        }
 
         // حساب المبلغ الإجمالي للشراء
         const purchaseAmount = Number(price) * Number(quantity);

@@ -86,6 +86,10 @@ exports.createInventoryAdjustment = async (req, res) => {
 
         const item = await Item.findOne({ _id: itemId, customerId: req.customerId }).session(session);
         if (!item) return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
+        if (item.archived) {
+            await session.abortTransaction();
+            return res.status(400).json({ status: false, message: `الصنف (${item.name} - ${item.modelNumber}) مؤرشف، مش ممكن تعمل عليه تسوية جديدة.`, data: null });
+        }
 
         const delta = Number(qtyDelta);
         const movementDirection = delta > 0 ? 'IN' : 'OUT';
@@ -183,6 +187,9 @@ exports.createInventoryAdjustmentNoTx = async (req, res) => {
 
         const item = await Item.findOne({ _id: itemId, customerId: req.customerId });
         if (!item) return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
+        if (item.archived) {
+            return res.status(400).json({ status: false, message: `الصنف (${item.name} - ${item.modelNumber}) مؤرشف، مش ممكن تعمل عليه تسوية جديدة.`, data: null });
+        }
 
         const delta = Number(qtyDelta);
         const movementDirection = delta > 0 ? 'IN' : 'OUT';

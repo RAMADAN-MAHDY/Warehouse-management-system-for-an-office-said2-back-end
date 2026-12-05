@@ -88,6 +88,8 @@ exports.createNotification = async (recipientId, message, type, data = {}, sende
 
 exports.checkAndNotifyLowStock = async (item, customerId) => {
     try {
+        // الأصناف المؤرشفة مش بتعمل تنبيهات نواقص
+        if (item.archived) return;
         const minQty = item.minQuantity !== undefined ? item.minQuantity : 5;
         if (item.quantity < minQty) {
             // Check if there is already an unread alert for this item to avoid spamming

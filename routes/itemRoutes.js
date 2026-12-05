@@ -12,6 +12,8 @@ const {
     exportToExcel,
     exportLowStockToExcel,
     deleteItem,
+    archiveItem,
+    restoreItem,
     updateExpense,
     deleteExpense,
     getItemMovements
@@ -31,6 +33,9 @@ router.get('/search', searchItems);
 router.get('/:id/movements', getItemMovements);
 router.post('/', authorize('admin', 'editor'), checkLimit('items'), validate(itemCreateSchema), addItem);
 router.put('/:id', authorize('admin', 'editor'), validate(itemUpdateSchema), updateItem);
+// الأرشفة بنفس صلاحية تعديل الأصناف (صاحب الشركة والمحرر)
+router.put('/:id/archive', authorize('admin', 'editor'), archiveItem);
+router.put('/:id/restore', authorize('admin', 'editor'), restoreItem);
 router.delete('/:id', authorize('admin'), deleteItem);
 router.get('/export', exportToExcel);
 

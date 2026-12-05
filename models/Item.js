@@ -50,6 +50,16 @@ const itemSchema = new mongoose.Schema({
         maxlength: 100,
         index: true,
     },
+    // الأرشفة: الصنف المؤرشف بيختفي من القوايم والعمليات الجديدة، وحركاته وتقاريره القديمة بتفضل زي ما هي
+    archived: {
+        type: Boolean,
+        default: false,
+        index: true,
+    },
+    archivedAt: {
+        type: Date,
+        default: null,
+    },
     createdAt: {
         type: Date,
         default: Date.now,

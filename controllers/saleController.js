@@ -129,6 +129,10 @@ exports.addSaleInvoice = async (req, res) => {
 
         const item = await Item.findOne({ modelNumber, customerId: req.customerId }).session(session);
         if (!item) return res.status(404).json({ status: false, message: 'المنتج غير موجود', data: null });
+        if (item.archived) {
+            await session.abortTransaction();
+            return res.status(400).json({ status: false, message: `الصنف (${item.name} - ${item.modelNumber}) مؤرشف، مش ممكن تستخدمه في عملية جديدة.`, data: null });
+        }
 
         if (item.quantity < quantity) {
             await session.abortTransaction();
@@ -261,6 +265,9 @@ exports.addSaleInvoiceNoTx = async (req, res) => {
 
         const item = await Item.findOne({ modelNumber, customerId: req.customerId });
         if (!item) return res.status(404).json({ status: false, message: 'المنتج غير موجود', data: null });
+        if (item.archived) {
+            return res.status(400).json({ status: false, message: `الصنف (${item.name} - ${item.modelNumber}) مؤرشف، مش ممكن تستخدمه في عملية جديدة.`, data: null });
+        }
 
         if (item.quantity < quantity) return res.status(400).json({ status: false, message: 'الكمية غير متوفرة', data: null });
         item.quantity -= quantity;
@@ -1201,6 +1208,9 @@ exports.addSaleInvoiceGroup = async (req, res) => {
                 await session.abortTransaction();
                 return res.status(404).json({ status: false, message: `المنتج (${modelNum}) غير موجود`, data: null });
             }
+            if (item.archived) {
+                return res.status(400).json({ status: false, message: `الصنف (${item.name} - ${item.modelNumber}) مؤرشف، مش ممكن تستخدمه في عملية جديدة.`, data: null });
+            }
             if (item.quantity < requestedTotals[modelNum]) {
                 await session.abortTransaction();
                 return res.status(400).json({
@@ -1390,6 +1400,9 @@ exports.addSaleInvoiceGroupNoTx = async (req, res) => {
             const item = await Item.findOne({ modelNumber: modelNum, customerId: req.customerId });
             if (!item) {
                 return res.status(404).json({ status: false, message: `المنتج (${modelNum}) غير موجود`, data: null });
+            }
+            if (item.archived) {
+                return res.status(400).json({ status: false, message: `الصنف (${item.name} - ${item.modelNumber}) مؤرشف، مش ممكن تستخدمه في عملية جديدة.`, data: null });
             }
             if (item.quantity < requestedTotals[modelNum]) {
                 return res.status(400).json({

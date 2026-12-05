@@ -104,6 +104,9 @@ exports.createPurchaseInvoice = async (req, res) => {
                 await session.abortTransaction();
                 return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
             }
+            if (item.archived) {
+                return res.status(400).json({ status: false, message: `الصنف (${item.name} - ${item.modelNumber}) مؤرشف، مش ممكن تستخدمه في عملية جديدة.`, data: null });
+            }
 
             const oldTotalCost = Number(item.quantity) * Number(item.costPrice);
             const purchaseAmount = Number(line.qty) * Number(line.unitCost);
@@ -238,6 +241,9 @@ exports.createPurchaseInvoiceNoTx = async (req, res) => {
             const item = await Item.findOne({ _id: line.itemId, customerId: req.customerId });
             if (!item) {
                 return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
+            }
+            if (item.archived) {
+                return res.status(400).json({ status: false, message: `الصنف (${item.name} - ${item.modelNumber}) مؤرشف، مش ممكن تستخدمه في عملية جديدة.`, data: null });
             }
 
             const oldTotalCost = Number(item.quantity) * Number(item.costPrice);

@@ -70,6 +70,7 @@ exports.getSummary = async (req, res) => {
             SaleInvoice.find({ customerId: cid }).sort({ createdAt: -1 }).limit(5).lean(),
             Item.find({
                 customerId: cid,
+                archived: { $ne: true },
                 $expr: { $lt: ['$quantity', { $ifNull: ['$minQuantity', 5] }] }
             }).limit(10).lean(),
             // حالة السداد على مستوى الفاتورة (مش السطر) وبعد خصم المرتجعات

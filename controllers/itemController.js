@@ -11,6 +11,9 @@ const Return = require('../models/Return');
 const { applyAdjustmentToItem } = require('./inventoryAdjustmentController');
 const { cleanSearch, containsRegex } = require('../utils/search');
 
+// فلتر الأرشيف: القايمة العادية بتستثني المؤرشف، وفلتر «المؤرشف» بيجيب المؤرشف بس
+const archivedFilter = (archived) => (archived === 'true' ? { archived: true } : { archived: { $ne: true } });
+
 // حذف عنصر من قاعدة البيانات
 exports.deleteItem = async (req, res) => {
     try {
@@ -44,6 +47,44 @@ exports.deleteItem = async (req, res) => {
     }
 };
 
+// أرشفة الصنف: بيختفي من القوايم والعمليات الجديدة، وحركاته وتقاريره القديمة بتفضل زي ما هي
+exports.archiveItem = async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ status: false, message: 'الصنف المختار غير صالح', data: null });
+        }
+        const item = await Item.findOneAndUpdate(
+            { _id: req.params.id, customerId: req.customerId },
+            { archived: true, archivedAt: new Date() },
+            { new: true }
+        );
+        if (!item) return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
+        res.status(200).json({ status: true, message: 'تم أرشفة الصنف', data: item });
+    } catch (error) {
+        console.error('Archive Item Error:', error);
+        res.status(500).json({ status: false, message: error.message, data: null });
+    }
+};
+
+// إرجاع الصنف من الأرشيف
+exports.restoreItem = async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ status: false, message: 'الصنف المختار غير صالح', data: null });
+        }
+        const item = await Item.findOneAndUpdate(
+            { _id: req.params.id, customerId: req.customerId },
+            { archived: false, archivedAt: null },
+            { new: true }
+        );
+        if (!item) return res.status(404).json({ status: false, message: 'الصنف غير موجود', data: null });
+        res.status(200).json({ status: true, message: 'تم إرجاع الصنف', data: item });
+    } catch (error) {
+        console.error('Restore Item Error:', error);
+        res.status(500).json({ status: false, message: error.message, data: null });
+    }
+};
+
 exports.getAllItems = async (req, res) => {
     try {
         const { page = 1, limit = 10, lowStock } = req.query;
@@ -53,7 +94,7 @@ exports.getAllItems = async (req, res) => {
         const pageNum = Math.max(1, parseInt(page) || 1);
         const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 10));
         const skip = (pageNum - 1) * limitNum;
-        const baseFilter = { customerId: req.customerId };
+        const baseFilter = { customerId: req.customerId, ...archivedFilter(req.query.archived) };
         const filter = { ...baseFilter };
 
         const q = cleanSearch(req.query.search);
@@ -100,7 +141,7 @@ exports.getLowStockItems = async (req, res) => {
         const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
         const skip = (pageNum - 1) * limitNum;
 
-        const match = { customerId: req.customerId };
+        const match = { customerId: req.customerId, archived: { $ne: true } };
         if (category) {
             const raw = String(category).trim();
             const parts = raw.split(',').map(s => s.trim()).filter(Boolean);
@@ -173,6 +214,7 @@ exports.searchItems = async (req, res) => {
         const { search: q } = req.query;
         const items = await Item.find({
             customerId: req.customerId,
+            ...archivedFilter(req.query.archived),
             $or: [
                 { modelNumber: { $regex: q, $options: 'i' } },
                 { name: { $regex: q, $options: 'i' } },
@@ -291,7 +333,7 @@ exports.updateItem = async (req, res) => {
 
 exports.exportToExcel = async (req, res) => {
     try {
-        const items = await Item.find({ customerId: req.customerId }).lean();
+        const items = await Item.find({ customerId: req.customerId, archived: { $ne: true } }).lean();
         
         if (!items || items.length === 0) {
             return res.status(404).json({ status: false, message: 'لا توجد بيانات لتصديرها' });
@@ -324,7 +366,7 @@ exports.exportLowStockToExcel = async (req, res) => {
     try {
         const { category, minDeficit, maxDeficit } = req.query;
 
-        const match = { customerId: req.customerId };
+        const match = { customerId: req.customerId, archived: { $ne: true } };
         if (category) {
             const raw = String(category).trim();
             const parts = raw.split(',').map(s => s.trim()).filter(Boolean);
