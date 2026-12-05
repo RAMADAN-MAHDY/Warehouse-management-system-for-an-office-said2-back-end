@@ -3,6 +3,7 @@ const router = express.Router();
 const Expense = require('../models/Expense');
 const protect = require('../middleware/protectMiddleware');
 const tenantMiddleware = require('../middleware/tenantMiddleware');
+const authorize = require('../middleware/authorize');
 const { computePaymentStatus } = require('../utils/paymentStatus');
 
 const { checkSubscription, checkLimit } = require('../middleware/subscriptionMiddleware');
@@ -49,7 +50,7 @@ router.get('/', async (req, res) => {
 });
 
 // Add new expense (JSON API)
-router.post('/', checkLimit('expenses'), async (req, res) => {
+router.post('/', authorize('admin', 'editor'), checkLimit('expenses'), async (req, res) => {
     try {
         const { description, amount, paidAmount: reqPaidAmount } = req.body;
         if (!description || amount === undefined) {
@@ -75,7 +76,7 @@ router.post('/', checkLimit('expenses'), async (req, res) => {
 });
 
 // Update expense (JSON API)
-router.put('/:id', async (req, res) => {
+router.put('/:id', authorize('admin', 'editor'), async (req, res) => {
     try {
         const { description, amount, paidAmount: reqPaidAmount } = req.body;
         
@@ -109,7 +110,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // Delete expense (JSON API)
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', authorize('admin'), async (req, res) => {
     try {
         const expense = await Expense.findOneAndDelete({ _id: req.params.id, customerId: req.customerId });
         if (!expense) return res.status(404).json({ status: false, message: 'المصروف غير موجود' });

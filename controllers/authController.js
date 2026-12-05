@@ -11,7 +11,8 @@ const generateToken = (id) => {
 
 exports.registerUser = async (req, res) => {
     try {
-        const { username, password, companyName, email, role } = req.body;
+        // الدور مش بيتاخد من الطلب أبدًا — أي حساب جديد بيبقى admin افتراضيًا
+        const { username, password, companyName, email } = req.body;
 // console.log("----------------------------------------------");
 // console.log(role);
         const userExists = await User.findOne({ username });
@@ -35,7 +36,6 @@ exports.registerUser = async (req, res) => {
             password,
             customerId,
             companyName: companyName || '',
-            role,
             ...(normalizedEmail ? { email: normalizedEmail } : {}),
         });
 
