@@ -14,11 +14,20 @@ const protectMiddleware = async (req, res, next) => {
         return res.status(401).json({ status: false, message: 'يجب تسجيل الدخول أولاً', data: null });
     }
 
+    // التحقق من التوكن نفسه: أي توكن غلط أو منتهي بيرجع 401
+    let decoded;
     try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        decoded = jwt.verify(token, process.env.JWT_SECRET);
+    } catch (error) {
+        return res.status(401).json({ status: false, message: 'انتهت الجلسة، يرجى تسجيل الدخول من جديد', data: null });
+    }
+
+    try {
         req.user = await User.findById(decoded.id).select('-password');
-        if (!req.user) throw new Error('User not found');
-        
+        if (!req.user) {
+            return res.status(401).json({ status: false, message: 'انتهت الجلسة، يرجى تسجيل الدخول من جديد', data: null });
+        }
+
         // أي توكن اتولد قبل آخر تسجيل خروج بيبقى لاغي
         if (Number(decoded.v || 0) !== Number(req.user.tokenVersion || 0)) {
             return res.status(401).json({ status: false, message: 'انتهت الجلسة، يرجى تسجيل الدخول من جديد', data: null });
@@ -32,7 +41,14 @@ const protectMiddleware = async (req, res, next) => {
         req.customerId = req.user.customerId;
         next();
     } catch (error) {
-        return res.status(401).json({ status: false, message: 'انتهت الجلسة، يرجى تسجيل الدخول من جديد', data: null });
+        // خطأ مؤقت في قاعدة البيانات مش انتهاء جلسة: منسجّلش خروج المستخدم بسببه
+        console.error('protectMiddleware db error:', error.message);
+        return res.status(503).json({
+            status: false,
+            message: 'السيرفر مشغول، جرّب تاني.',
+            data: null,
+            type: 'SERVER_BUSY',
+        });
     }
 };
 

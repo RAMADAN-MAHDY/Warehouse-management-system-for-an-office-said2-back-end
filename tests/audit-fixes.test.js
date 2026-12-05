@@ -6,6 +6,7 @@ const SaleInvoice = require('../models/SaleInvoice');
 const Client = require('../models/Client');
 const Item = require('../models/Item');
 const Counter = require('../models/Counter');
+const User = require('../models/User');
 
 beforeAll(async () => await dbHandler.connectReplSet(), 120000);
 afterEach(async () => {
@@ -257,5 +258,32 @@ describe('٦) منع تكرار رقم الموديل', () => {
         const b = api(await tenant());
         const r = await b.post('/api/items', { modelNumber: 'SHARED-1', name: 'ب', price: 10, costPrice: 5, customer: 'م' });
         expect(r.status).toBe(201);
+    });
+});
+
+describe('٧) رسالة الحماية عند خطأ مؤقت في قاعدة البيانات', () => {
+    test('خطأ مؤقت في قراءة المستخدم → 503 برسالة عربية مش 401', async () => {
+        const c = api(await tenant());
+        jest.spyOn(User, 'findById').mockImplementation(() => {
+            throw new Error('connection timed out');
+        });
+        const busy = await c.get('/api/items');
+        expect(busy.status).toBe(503);
+        expect(busy.body.message).toContain('السيرفر مشغول');
+        expect(busy.body.type).toBe('SERVER_BUSY');
+
+        jest.restoreAllMocks();
+        // أول ما الداتابيز ترجع، نفس التوكن يشتغل عادي من غير ما المستخدم يطلع من الحساب
+        const ok = await c.get('/api/items');
+        expect(ok.status).toBe(200);
+    });
+
+    test('توكن غلط أو تالف → 401', async () => {
+        const bad = await request(app).get('/api/items').set('Authorization', 'Bearer not-a-real-token');
+        expect(bad.status).toBe(401);
+        expect(bad.body.message).toContain('انتهت الجلسة');
+
+        const none = await request(app).get('/api/items');
+        expect(none.status).toBe(401);
     });
 });
