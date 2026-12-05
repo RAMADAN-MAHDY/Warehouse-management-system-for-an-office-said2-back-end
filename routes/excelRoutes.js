@@ -3,6 +3,7 @@ const router = express.Router();
 const InvoiceFile = require('../models/InvoiceFile');
 const protect = require('../middleware/protectMiddleware');
 const tenantMiddleware = require('../middleware/tenantMiddleware');
+const authorize = require('../middleware/authorize');
 
 // Get all excel files for current user (JSON API)
 router.get('/', protect, tenantMiddleware, async (req, res) => {
@@ -45,7 +46,7 @@ router.get('/:id/download', protect, tenantMiddleware, async (req, res) => {
 });
 
 // Delete file
-router.delete('/:id', protect, tenantMiddleware, async (req, res) => {
+router.delete('/:id', protect, tenantMiddleware, authorize('admin'), async (req, res) => {
     try {
         const file = await InvoiceFile.findOneAndDelete({ 
             _id: req.params.id, 
