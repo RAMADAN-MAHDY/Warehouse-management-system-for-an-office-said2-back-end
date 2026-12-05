@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const protect = require('../middleware/protectMiddleware');
 const tenantMiddleware = require('../middleware/tenantMiddleware');
+const authorize = require('../middleware/authorize');
 const {
     getAllItems,
     getLowStockItems,
@@ -28,13 +29,13 @@ router.get('/low-stock', getLowStockItems);
 router.get('/low-stock/export', exportLowStockToExcel);
 router.get('/search', searchItems);
 router.get('/:id/movements', getItemMovements);
-router.post('/', checkLimit('items'), validate(itemCreateSchema), addItem);
-router.put('/:id', validate(itemUpdateSchema), updateItem);
-router.delete('/:id', deleteItem);
+router.post('/', authorize('admin', 'editor'), checkLimit('items'), validate(itemCreateSchema), addItem);
+router.put('/:id', authorize('admin', 'editor'), validate(itemUpdateSchema), updateItem);
+router.delete('/:id', authorize('admin'), deleteItem);
 router.get('/export', exportToExcel);
 
 // مصروفات
-router.put('/expenses/:id', validate(expenseSchema), updateExpense);
-router.delete('/expenses/:id', deleteExpense);
+router.put('/expenses/:id', authorize('admin', 'editor'), validate(expenseSchema), updateExpense);
+router.delete('/expenses/:id', authorize('admin'), deleteExpense);
 
 module.exports = router;
