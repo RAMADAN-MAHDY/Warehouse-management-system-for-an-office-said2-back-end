@@ -89,11 +89,15 @@ exports.loginUser = async (req, res) => {
 
         const token = generateToken(user._id);
 
+        // العضو بياخد اسم شركة صاحب الشركة (مش اسمه هو)
+        const userJson = user.toJSON();
+        userJson.companyName = await resolveCompanyName(user);
+
         return res.status(200).json({
             status: true,
             message: 'تم تسجيل الدخول بنجاح',
             data: {
-                user: user.toJSON(),
+                user: userJson,
                 customerId: user.customerId,
                 token // إعادة التوكن في الجسم لدعم استقرار الـ Session
             }
@@ -103,14 +107,24 @@ exports.loginUser = async (req, res) => {
     }
 };
 
+// اسم الشركة مصدره صاحب الشركة (admin) مش العضو — عشان كل الأعضاء يشوفوا نفس الاسم
+const resolveCompanyName = async (user) => {
+    if (!user) return '';
+    if (user.role === 'admin' || user.role === 'superadmin') return user.companyName || '';
+    const companyAdmin = await User.findOne({ customerId: user.customerId, role: 'admin' }).select('companyName').lean();
+    return (companyAdmin && companyAdmin.companyName) || user.companyName || '';
+};
+
 exports.getMe = async (req, res) => {
     try {
+        const companyName = await resolveCompanyName(req.user);
         return res.status(200).json({
             status: true,
             message: 'بيانات المستخدم',
             data: {
-                user: req.user,
-                customerId: req.user.customerId
+                user: { ...(req.user.toObject ? req.user.toObject() : req.user), companyName },
+                customerId: req.user.customerId,
+                companyName
             }
         });
     } catch (error) {
