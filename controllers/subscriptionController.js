@@ -122,12 +122,13 @@ exports.submitPayment = async (req, res) => {
 
         // إرسال تنبيه لكل السوبر أدمن
         const superAdmins = await User.find({ role: 'superadmin' }).lean();
-        const user = await User.findOne({ customerId: req.customerId }).lean();
+        // صاحب الطلب نفسه (مش «أي مستخدم» في الشركة — الشركة ممكن يكون فيها أكتر من عضو)
+        const requesterName = req.user ? req.user.username : 'عميل';
         
         for (const admin of superAdmins) {
             await createNotification(
                 admin.customerId,
-                `طلب اشتراك جديد من ${user?.username || 'عميل'} بنوع ${planRequested}`,
+                `طلب اشتراك جديد من ${requesterName} بنوع ${planRequested}`,
                 'subscription_request',
                 { transactionId: transaction._id, customerId: req.customerId }
             );
