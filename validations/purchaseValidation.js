@@ -1,4 +1,5 @@
 const Joi = require('joi');
+const { wholeQty } = require('../utils/quantityRules');
 
 const purchaseSchema = Joi.object({
     modelNumber: Joi.string().trim().max(1000).required().messages({
@@ -9,7 +10,7 @@ const purchaseSchema = Joi.object({
         'string.empty': 'Item name is required',
         'string.max': 'Item name cannot exceed 50 characters'
     }),
-    quantity: Joi.number().min(0).max(1000000).required().messages({
+    quantity: wholeQty(Joi.number().min(0).max(1000000)).required().messages({
         'number.base': 'Quantity must be a number',
         'number.min': 'Quantity cannot be negative',
         'number.max': 'Quantity cannot exceed 1,000,000'

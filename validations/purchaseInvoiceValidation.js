@@ -1,4 +1,5 @@
 const Joi = require('joi');
+const { wholeQty } = require('../utils/quantityRules');
 
 const purchaseInvoiceCreateSchema = Joi.object({
     invoiceNumber: Joi.string().trim().max(100).optional(),
@@ -14,7 +15,7 @@ const purchaseInvoiceCreateSchema = Joi.object({
         .items(
             Joi.object({
                 itemId: Joi.string().trim().required(),
-                qty: Joi.number().greater(0).max(100000000).required(),
+                qty: wholeQty(Joi.number().greater(0).max(100000000)).required(),
                 unitCost: Joi.number().min(0).max(100000000).required(),
             })
         )
@@ -32,7 +33,7 @@ const purchaseInvoiceUpdateSchema = Joi.object({
         .items(
             Joi.object({
                 itemId: Joi.string().trim().required(),
-                qty: Joi.number().greater(0).max(100000000).required(),
+                qty: wholeQty(Joi.number().greater(0).max(100000000)).required(),
                 unitCost: Joi.number().min(0).max(100000000).required(),
             })
         )

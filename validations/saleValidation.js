@@ -1,4 +1,5 @@
 const Joi = require('joi');
+const { wholeQty } = require('../utils/quantityRules');
 
 const saleSchema = Joi.object({
     modelNumber: Joi.string().trim().max(1000).required().messages({
@@ -9,7 +10,7 @@ const saleSchema = Joi.object({
         'string.empty': 'Item name is required',
         'string.max': 'Item name cannot exceed 200 characters'
     }),
-    quantity: Joi.number().greater(0).max(1000000).required().messages({
+    quantity: wholeQty(Joi.number().greater(0).max(1000000)).required().messages({
         'number.base': 'Quantity must be a number',
         'number.greater': 'الكمية يجب أن تكون أكبر من صفر',
         'number.min': 'Quantity cannot be negative',
@@ -35,7 +36,7 @@ const bulkDeleteSchema = Joi.object({
 });
 
 const updateSaleSchema = Joi.object({
-    quantity: Joi.number().min(0).max(1000000).required().messages({
+    quantity: wholeQty(Joi.number().min(0).max(1000000)).required().messages({
         'number.base': 'Quantity must be a number',
         'number.min': 'Quantity cannot be negative',
         'number.max': 'Quantity cannot exceed 1,000,000'
@@ -71,7 +72,7 @@ const addSaleGroupSchema = Joi.object({
             Joi.object({
                 modelNumber: Joi.string().trim().max(1000).required(),
                 name: Joi.string().trim().max(200).required(),
-                quantity: Joi.number().greater(0).max(1000000).required(),
+                quantity: wholeQty(Joi.number().greater(0).max(1000000)).required(),
                 price: Joi.number().min(0).max(10000000).required()
             })
         )

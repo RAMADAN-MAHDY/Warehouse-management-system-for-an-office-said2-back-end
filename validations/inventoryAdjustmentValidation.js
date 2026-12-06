@@ -1,10 +1,11 @@
 const Joi = require('joi');
+const { wholeQty } = require('../utils/quantityRules');
 
 const inventoryAdjustmentCreateSchema = Joi.object({
     itemId: Joi.string().trim().required().messages({
         'string.empty': 'Item is required'
     }),
-    qtyDelta: Joi.number().required().invalid(0).messages({
+    qtyDelta: wholeQty(Joi.number()).required().invalid(0).messages({
         'number.base': 'qtyDelta must be a number',
         'any.invalid': 'qtyDelta cannot be 0'
     }),

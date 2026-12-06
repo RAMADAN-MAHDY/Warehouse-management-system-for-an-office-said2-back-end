@@ -8,6 +8,7 @@ const { computePaymentStatus } = require('../utils/paymentStatus');
 const { round2 } = require('../utils/money');
 const mongoose = require('mongoose');
 const { withTransactionRetry } = require('../utils/retryTransaction');
+const { WHOLE_QTY_MESSAGE, isWholeQuantity } = require('../utils/quantityRules');
 
 // Mongoose: تمرير session اختياري (لو مفيش transaction شغالة بنكمل من غيرها)
 const withSession = (session) => (session ? { session } : {});
@@ -45,6 +46,9 @@ const addReturnCore = async (req, session) => {
     const qty = Number(quantity);
     if (!Number.isFinite(qty) || qty <= 0) {
         return { code: 400, body: { status: false, message: 'الكمية المرتجعة يجب أن تكون رقماً أكبر من صفر' } };
+    }
+    if (!isWholeQuantity(qty)) {
+        return { code: 400, body: { status: false, message: WHOLE_QTY_MESSAGE } };
     }
 
     const previousReturns = await applySession(

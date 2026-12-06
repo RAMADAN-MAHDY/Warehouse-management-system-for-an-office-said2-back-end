@@ -9,6 +9,8 @@ const FIELD_LABELS = {
     modelNumber: 'رقم الموديل',
     name: 'الاسم',
     quantity: 'الكمية',
+    qty: 'الكمية',
+    qtyDelta: 'الكمية',
     price: 'السعر',
     costPrice: 'سعر التكلفة',
     minQuantity: 'حد التنبيه',

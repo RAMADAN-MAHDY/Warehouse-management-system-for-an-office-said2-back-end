@@ -1,4 +1,5 @@
 const Joi = require('joi');
+const { wholeQty } = require('../utils/quantityRules');
 
 const itemCreateSchema = Joi.object({
     modelNumber: Joi.string().trim().max(1000).required().messages({
@@ -12,7 +13,7 @@ const itemCreateSchema = Joi.object({
         'any.required': 'اسم الصنف مطلوب'
     }),
     // اختيارية: لو مااتكتبتش الصنف بيتضاف بصفر، ولو أكبر من صفر بتتسجل كتسوية «رصيد افتتاحي»
-    quantity: Joi.number().min(0).max(1000000).default(0).optional().messages({
+    quantity: wholeQty(Joi.number().min(0).max(1000000)).default(0).optional().messages({
         'number.base': 'الكمية يجب أن تكون رقماً',
         'number.min': 'الكمية لا يمكن أن تكون سالبة',
         'number.max': 'الكمية لا يمكن أن تتجاوز 1,000,000'
@@ -53,7 +54,7 @@ const itemUpdateSchema = Joi.object({
         'string.empty': 'اسم الصنف مطلوب',
         'string.max': 'اسم الصنف لا يمكن أن يتجاوز 50 حرفاً'
     }),
-    quantity: Joi.number().min(0).max(1000000).optional().messages({
+    quantity: wholeQty(Joi.number().min(0).max(1000000)).optional().messages({
         'number.base': 'الكمية يجب أن تكون رقماً',
         'number.min': 'الكمية لا يمكن أن تكون سالبة',
         'number.max': 'الكمية لا يمكن أن تتجاوز 1,000,000'
