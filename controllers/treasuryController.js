@@ -160,6 +160,40 @@ const updateAccount = async (req, res) => {
     }
 };
 
+// حذف صندوق: مسموح بس لو مفيش عليه أي حركة نشطة (يعني اتمسحت حركاته أو ملغية)
+const deleteAccount = async (req, res) => {
+    try {
+        const { id } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(id)) return badId(res);
+
+        const account = await TreasuryAccount.findOne({ _id: id, customerId: req.customerId });
+        if (!account) {
+            return res.status(404).json({ status: false, message: 'الصندوق غير موجود', data: null });
+        }
+
+        const activeEntries = await TreasuryEntry.countDocuments({
+            customerId: req.customerId,
+            accountId: account._id,
+            status: 'active',
+        });
+        if (activeEntries > 0) {
+            return res.status(400).json({
+                status: false,
+                message: 'ما ينفعش تحذف صندوق فيه حركات سارية — الغي الحركات الأول',
+                data: null,
+            });
+        }
+
+        // بنشيل الحركات الملغية مع الصندوق لأنه اتحذف بالكامل
+        await TreasuryEntry.deleteMany({ customerId: req.customerId, accountId: account._id });
+        await TreasuryAccount.deleteOne({ _id: account._id, customerId: req.customerId });
+
+        res.status(200).json({ status: true, message: 'تم حذف الصندوق', data: { _id: account._id } });
+    } catch (error) {
+        res.status(500).json({ status: false, message: error.message, data: null });
+    }
+};
+
 // قفل الصندوق: مسموح بس لو رصيده صفر، عشان ما يختفيش فلوس من الخزينة
 const setAccountState = async (req, res) => {
     try {
@@ -492,6 +526,7 @@ module.exports = {
     createAccount,
     updateAccount,
     setAccountState,
+    deleteAccount,
     listEntries,
     createEntry,
     voidEntry,

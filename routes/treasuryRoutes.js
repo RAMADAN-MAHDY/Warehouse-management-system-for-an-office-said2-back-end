@@ -17,6 +17,7 @@ const {
     createAccount,
     updateAccount,
     setAccountState,
+    deleteAccount,
     listEntries,
     createEntry,
     voidEntry,
@@ -38,6 +39,7 @@ router.post('/accounts', authorize('admin', 'editor'), validate(accountCreateSch
 router.put('/accounts/:id', authorize('admin', 'editor'), validate(accountUpdateSchema), updateAccount);
 router.post('/accounts/:id/close', authorize('admin'), setAccountState);
 router.post('/accounts/:id/open', authorize('admin'), setAccountState);
+router.delete('/accounts/:id', authorize('admin'), deleteAccount);
 
 router.get('/entries', listEntries);
 router.post('/entries', authorize('admin', 'editor'), validate(entryCreateSchema), createEntry);
