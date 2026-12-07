@@ -26,15 +26,11 @@ exports.getSummary = async (req, res) => {
         const [
             totalItemsCount,
             totalPurchaseInvoicesAgg,
-            totalSalesAgg,
-            totalCOGSAgg,
-            totalReturnsAgg,
-            totalReturnsCOGSAgg,
+            saleAgg,
+            returnAgg,
             expensesList,
             recentSales,
             lowStockItems,
-            unpaidInvoicesCount,
-            partiallyPaidCount,
             topDebtorClient
         ] = await Promise.all([
             Item.countDocuments({ customerId: cid }),
@@ -42,83 +38,93 @@ exports.getSummary = async (req, res) => {
                 { $match: { customerId: cid, status: 'posted' } },
                 { $group: { _id: null, total: { $sum: "$grandTotal" }, count: { $sum: 1 } } }
             ]),
+            // كل استعلامات فواتير البيع في استعلام واحد بـ$facet (بدل 3 مرات على نفس المجموعة)
             SaleInvoice.aggregate([
                 { $match: { customerId: cid } },
                 {
-                    $group: {
-                        _id: null,
-                        total: { $sum: '$total' },
-                        // الفاتورة المتعددة الأصناف بتتحسب فاتورة واحدة (بـ invoiceGroupId)
-                        invoices: { $addToSet: { $ifNull: ['$invoiceGroupId', { $toString: '$_id' }] } }
+                    $facet: {
+                        totals: [
+                            {
+                                $group: {
+                                    _id: null,
+                                    total: { $sum: '$total' },
+                                    // الفاتورة المتعددة الأصناف بتتحسب فاتورة واحدة (بـ invoiceGroupId)
+                                    invoices: { $addToSet: { $ifNull: ['$invoiceGroupId', { $toString: '$_id' }] } }
+                                }
+                            },
+                            { $project: { total: 1, count: { $size: '$invoices' } } }
+                        ],
+                        cogs: [
+                            { $group: { _id: null, total: { $sum: { $ifNull: ["$totalCost", { $multiply: ["$quantity", "$costPrice"] }] } } } }
+                        ],
+                        payment: [
+                            {
+                                $group: {
+                                    _id: { $ifNull: ['$invoiceGroupId', { $toString: '$_id' }] },
+                                    total: { $sum: '$total' },
+                                    paid: { $sum: { $ifNull: ['$paidAmount', 0] } },
+                                    returned: { $sum: { $ifNull: ['$returnedAmount', 0] } }
+                                }
+                            },
+                            {
+                                $group: {
+                                    _id: null,
+                                    unpaid: { $sum: { $cond: [{ $lte: ['$paid', 0] }, 1, 0] } },
+                                    partial: {
+                                        $sum: {
+                                            $cond: [
+                                                {
+                                                    $and: [
+                                                        { $gt: ['$paid', 0] },
+                                                        { $lt: [{ $add: ['$paid', 0.005] }, { $subtract: ['$total', '$returned'] }] }
+                                                    ]
+                                                },
+                                                1,
+                                                0
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        ]
                     }
-                },
-                { $project: { total: 1, count: { $size: '$invoices' } } }
+                }
             ]),
-            SaleInvoice.aggregate([
-                { $match: { customerId: cid } },
-                    { $group: { _id: null, total: { $sum: { $ifNull: ["$totalCost", { $multiply: ["$quantity", "$costPrice"] }] } } } }
-            ]),
+            // كل استعلامات المرتجعات في استعلام واحد بـ$facet
             Return.aggregate([
                 { $match: { customerId: cid } },
-                { $group: { _id: null, total: { $sum: "$total" }, count: { $sum: 1 } } }
+                {
+                    $facet: {
+                        totals: [
+                            { $group: { _id: null, total: { $sum: "$total" }, count: { $sum: 1 } } }
+                        ],
+                        cogs: [
+                            { $group: { _id: null, total: { $sum: { $ifNull: ["$totalCost", { $multiply: ["$quantity", "$costPrice"] }] } } } }
+                        ]
+                    }
+                }
             ]),
-            Return.aggregate([
-                { $match: { customerId: cid } },
-                { $group: { _id: null, total: { $sum: { $ifNull: ["$totalCost", { $multiply: ["$quantity", "$costPrice"] }] } } } }
-            ]),
-            Expense.find({ customerId: cid }).lean(),
+            Expense.find({ customerId: cid }).select('amount').lean(),
             SaleInvoice.find({ customerId: cid }).sort({ createdAt: -1 }).limit(5).lean(),
             Item.find({
                 customerId: cid,
                 archived: { $ne: true },
                 $expr: { $lt: ['$quantity', { $ifNull: ['$minQuantity', 5] }] }
             }).limit(10).lean(),
-            // حالة السداد على مستوى الفاتورة (مش السطر) وبعد خصم المرتجعات
-            SaleInvoice.aggregate([
-                { $match: { customerId: cid } },
-                {
-                    $group: {
-                        _id: { $ifNull: ['$invoiceGroupId', { $toString: '$_id' }] },
-                        total: { $sum: '$total' },
-                        paid: { $sum: { $ifNull: ['$paidAmount', 0] } },
-                        returned: { $sum: { $ifNull: ['$returnedAmount', 0] } }
-                    }
-                },
-                {
-                    $group: {
-                        _id: null,
-                        unpaid: { $sum: { $cond: [{ $lte: ['$paid', 0] }, 1, 0] } },
-                        partial: {
-                            $sum: {
-                                $cond: [
-                                    {
-                                        $and: [
-                                            { $gt: ['$paid', 0] },
-                                            { $lt: [{ $add: ['$paid', 0.005] }, { $subtract: ['$total', '$returned'] }] }
-                                        ]
-                                    },
-                                    1,
-                                    0
-                                ]
-                            }
-                        }
-                    }
-                }
-            ]),
             Client.findOne({ customerId: cid, balance: { $gt: 0 } }).sort({ balance: -1 }).lean()
         ]);
 
         const totalExpenses = round2(expensesList.reduce((sum, e) => sum + e.amount, 0));
-        const grossSales = round2(totalSalesAgg[0]?.total || 0);
-        const grossCOGS = round2(totalCOGSAgg[0]?.total || 0);
-        const totalReturns = round2(totalReturnsAgg[0]?.total || 0);
-        const returnsCOGS = round2(totalReturnsCOGSAgg[0]?.total || 0);
+        const grossSales = round2(saleAgg[0]?.totals[0]?.total || 0);
+        const grossCOGS = round2(saleAgg[0]?.cogs[0]?.total || 0);
+        const totalReturns = round2(returnAgg[0]?.totals[0]?.total || 0);
+        const returnsCOGS = round2(returnAgg[0]?.cogs[0]?.total || 0);
         const totalSales = round2(grossSales - totalReturns);
         const totalCOGS = round2(grossCOGS - returnsCOGS);
         const totalPurchaseInvoices = round2(totalPurchaseInvoicesAgg[0]?.total || 0);
         const netProfit = round2(totalSales - totalCOGS - totalExpenses);
-        const unpaidInvoices = unpaidInvoicesCount[0]?.unpaid || 0;
-        const partiallyPaidInvoices = unpaidInvoicesCount[0]?.partial || 0;
+        const unpaidInvoices = saleAgg[0]?.payment[0]?.unpaid || 0;
+        const partiallyPaidInvoices = saleAgg[0]?.payment[0]?.partial || 0;
 
         res.json({
             status: true,
@@ -133,7 +139,7 @@ exports.getSummary = async (req, res) => {
                     totalSales,
                     grossSales,
                     totalReturns,
-                    salesCount: totalSalesAgg[0]?.count || 0,
+                    salesCount: saleAgg[0]?.totals[0]?.count || 0,
                     totalCOGS,
                     grossCOGS,
                     returnsCOGS,

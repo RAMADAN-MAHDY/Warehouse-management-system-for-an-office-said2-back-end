@@ -7,8 +7,10 @@ const morgan = require('morgan');
 const compression = require('compression');
 const hpp = require('hpp');
 const mongoose = require('mongoose');
-const Sentry = require('@sentry/node');
-const { nodeProfilingIntegration } = require('@sentry/profiling-node');
+// Sentry بيتحمّل بس لو فيه DSN مضبوط: تحميله مع الـprofiling في كل cold start
+// كان بيكلّف وقت بدون أي فايدة لما الإعداد مش موجود
+let Sentry = null;
+let nodeProfilingIntegration = null;
 // const seedTestData = require('../scripts/seedTestData');
 
 const {
@@ -38,6 +40,8 @@ app.set('trust proxy', 1);
    SENTRY INITIALIZATION
 =========================== */
 if (SENTRY_DSN) {
+  Sentry = require('@sentry/node');
+  ({ nodeProfilingIntegration } = require('@sentry/profiling-node'));
   Sentry.init({
     dsn: SENTRY_DSN,
     integrations: [nodeProfilingIntegration()],
