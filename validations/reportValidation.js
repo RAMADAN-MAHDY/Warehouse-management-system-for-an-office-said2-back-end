@@ -12,6 +12,9 @@ const profitAdjustmentSchema = Joi.object({
 const reportQuerySchema = Joi.object({
     from: Joi.date().iso().optional(),
     to: Joi.date().iso().optional(),
+    // أسماء بديلة للتواريخ: بنتحقق منها بدل ما تتحذف بصمت ويرجع التقرير كل الفترة
+    startDate: Joi.date().iso().optional(),
+    endDate: Joi.date().iso().optional(),
     page: Joi.number().integer().min(1).max(1000).optional(),
     limit: Joi.number().integer().min(1).max(200).optional(),
     groupBy: Joi.string().max(50).optional(),
@@ -20,7 +23,11 @@ const reportQuerySchema = Joi.object({
     itemId: Joi.string().optional(),
     direction: Joi.string().valid('IN', 'OUT').optional(),
     reason: Joi.string().valid('PURCHASE', 'SALE', 'ADJUSTMENT', 'RETURN', 'PURCHASE_CANCEL', 'PURCHASE_EDIT', 'OPENING_BALANCE').optional()
-});
+})
+    // أسماء بديلة للتواريخ (startDate/endDate) بتتحول لـ from/to ويتحقق منها،
+    // عشان التاريخ الغلط يرجع 400 برسالة عربي بدل ما يتحذف بصمت ويرجع التقرير كل الفترة
+    .rename('startDate', 'from', { ignoreUndefined: true, override: false })
+    .rename('endDate', 'to', { ignoreUndefined: true, override: false });
 
 module.exports = {
     profitAdjustmentSchema,

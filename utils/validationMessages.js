@@ -141,6 +141,9 @@ const translateDetail = (detail) => {
             return withField('يجب أن تكون القيمة صحيح/خطأ');
         case 'date.base':
             return withField('التاريخ غير صحيح');
+        case 'date.format':
+        case 'date.strict':
+            return withField('التاريخ غير صحيح، استخدم صيغة YYYY-MM-DD');
         case 'array.base':
             return withField('يجب أن تكون قائمة');
         case 'array.min':
