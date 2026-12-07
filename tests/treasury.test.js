@@ -198,6 +198,34 @@ describe('الخزينة: الصناديق والحركات', () => {
         const closedNow = await c.post(`/api/treasury/accounts/${cash._id}/close`);
         expect(closedNow.status).toBe(200);
     });
+
+    test('8) حذف الصندوق: مرفوض مع حركة سارية، ومسموح بعد إلغائها', async () => {
+        const c = api(await tenant());
+        const other = api(await tenant());
+        const cash = await makeAccount(c, 'صندوق هيتحذف', 'cash', 200);
+
+        const entry = await c.post('/api/treasury/entries', {
+            accountId: cash._id,
+            direction: 'in',
+            amount: 200,
+            description: 'قبض',
+        });
+
+        const blocked = await c.del(`/api/treasury/accounts/${cash._id}`);
+        expect(blocked.status).toBe(400);
+        expect(await TreasuryAccount.countDocuments({ _id: cash._id })).toBe(1);
+
+        // شركة تانية ما تقدرش تحذفه
+        const foreign = await other.del(`/api/treasury/accounts/${cash._id}`);
+        expect(foreign.status).toBe(404);
+
+        await c.post(`/api/treasury/entries/${entry.body.data._id}/void`, { reason: 'تجربة' });
+        const deleted = await c.del(`/api/treasury/accounts/${cash._id}`);
+        expect(deleted.status).toBe(200);
+        expect(await TreasuryAccount.countDocuments({ _id: cash._id })).toBe(0);
+        // الحركات الملغية بتتشال مع الصندوق
+        expect(await TreasuryEntry.countDocuments({ accountId: cash._id })).toBe(0);
+    });
 });
 
 describe('الخزينة: الربط بالمصروفات (توافق للخلف)', () => {
