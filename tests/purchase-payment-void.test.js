@@ -77,3 +77,49 @@ test('دفعة فاتورة مشتريات: بتتسجل في الخزينة، �
     expect(entries[0].status).toBe('voided');
     expect(String(entries[0].voidReason)).toContain('إلغاء دفعة مشتريات');
 }, 60000);
+
+test('إلغاء فاتورة مشتريات بيلغي حركة الخزينة بتاعة دفعتها والكاش يرجع', async () => {
+    const c = await tenant();
+
+    const acc = await c.post('/api/treasury/accounts', { name: 'الخزينة الرئيسية', type: 'cash', openingBalance: 500 });
+    expect(acc.status).toBe(201);
+    const accountId = acc.body.data._id;
+
+    const sup = await c.post('/api/suppliers', { name: 'مورد اختبار', phone: '01000000003' });
+    expect(sup.status).toBe(201);
+
+    const item = await c.post('/api/items', {
+        modelNumber: 'PV-2',
+        name: 'صنف مشتريات ٢',
+        customer: 'مورد اختبار',
+        quantity: 5,
+        price: 100,
+        costPrice: 50,
+    });
+    expect(item.status).toBe(201);
+
+    const inv = await c.post('/api/purchase-invoices', {
+        supplierId: sup.body.data._id,
+        items: [{ itemId: item.body.data._id, qty: 2, unitCost: 50 }],
+    });
+    expect(inv.status).toBe(201);
+    const invoiceId = inv.body.data._id;
+
+    const pay = await c.post(`/api/purchase-invoices/${invoiceId}/payments`, { amount: 60, accountId });
+    expect(pay.status).toBe(201);
+
+    let bal = (await c.get('/api/treasury/accounts')).body.data.find((a) => a._id === accountId).balance;
+    expect(bal).toBe(440);
+
+    // إلغاء الفاتورة: الكاش يرجع والحركة تبقى ملغية
+    const cancelled = await c.post(`/api/purchase-invoices/${invoiceId}/cancel`, {});
+    expect(cancelled.status).toBe(200);
+
+    bal = (await c.get('/api/treasury/accounts')).body.data.find((a) => a._id === accountId).balance;
+    expect(bal).toBe(500);
+
+    const entries = await TreasuryEntry.find({ referenceType: 'purchase_invoice_payment' }).lean();
+    expect(entries.length).toBe(1);
+    expect(entries[0].status).toBe('voided');
+    expect(String(entries[0].voidReason)).toContain('إلغاء فاتورة مشتريات');
+}, 60000);

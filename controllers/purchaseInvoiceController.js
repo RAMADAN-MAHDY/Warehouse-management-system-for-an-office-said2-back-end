@@ -7,6 +7,7 @@ const InvoiceFile = require('../models/InvoiceFile');
 const exportExcel = require('../utils/exportExcel');
 const PurchaseInvoicePayment = require('../models/PurchaseInvoicePayment');
 const { computePaymentStatus } = require('../utils/paymentStatus');
+const { voidEntriesByReferenceSafe } = require('../utils/treasury');
 const { cleanSearch, containsRegex } = require('../utils/search');
 const { withTransactionRetry } = require('../utils/retryTransaction');
 
@@ -39,6 +40,20 @@ const reverseWeightedAverage = ({ oldStock, oldAvgCost, qty, unitCost }) => {
     if (newStock <= 0) return { newStock, newAvgCost: 0 };
     const newAvgCost = ((oldStock * oldAvgCost) - (qty * unitCost)) / newStock;
     return { newStock, newAvgCost: Math.max(0, newAvgCost) };
+};
+
+// إلغاء حركة الخزينة المرتبطة بكل دفعة على الفاتورة (الحركة مربوطة بمعرّف الدفعة)
+const voidTreasuryForCancelledPurchase = async (customerId, invoiceId, userId) => {
+    const payments = await PurchaseInvoicePayment.find({ customerId, invoiceId }).select('_id').lean();
+    for (const payment of payments) {
+        await voidEntriesByReferenceSafe({
+            customerId,
+            referenceType: 'purchase_invoice_payment',
+            referenceId: payment._id,
+            voidedBy: userId || null,
+            reason: 'إلغاء فاتورة مشتريات',
+        });
+    }
 };
 
 exports.createPurchaseInvoice = async (req, res) => {
@@ -451,6 +466,10 @@ exports.cancelPurchaseInvoice = async (req, res) => {
         await invoice.save({ session });
 
         await session.commitTransaction();
+
+        // بعد نجاح الإلغاء: نلغي حركات الخزينة المرتبطة بدفعات الفاتورة عشان الكاش يرجع
+        await voidTreasuryForCancelledPurchase(req.customerId, invoice._id, req.user?._id);
+
         return res.status(200).json({ status: true, message: 'تم إلغاء فاتورة الشراء', data: invoice });
     };
 
@@ -739,6 +758,9 @@ exports.cancelPurchaseInvoiceNoTx = async (req, res) => {
         invoice.cancelledAt = new Date();
         invoice.cancelledBy = req.user?._id;
         await invoice.save();
+
+        // نلغي حركات الخزينة المرتبطة بدفعات الفاتورة عشان الكاش يرجع
+        await voidTreasuryForCancelledPurchase(req.customerId, invoice._id, req.user?._id);
 
         return res.status(200).json({ status: true, message: 'تم إلغاء فاتورة الشراء', data: invoice });
     } catch (error) {
