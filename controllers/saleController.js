@@ -8,7 +8,32 @@ const Client = require('../models/Client');
 const AuditLog = require('../models/AuditLog');
 const Return = require('../models/Return');
 const { computePaymentStatus } = require('../utils/paymentStatus');
-const { recordTreasuryEntrySafe } = require('../utils/treasury');
+const { recordTreasuryEntrySafe, voidEntriesByReferenceSafe } = require('../utils/treasury');
+const TreasuryEntry = require('../models/TreasuryEntry');
+
+// إلغاء حركات الخزينة المرتبطة بفاتورة اتحذفت (تحصيلات + مرتجعاتها)
+// بنلغي بدل ما نمنع الحذف: التاجر ممكن يحذف فاتورة غلط، ومنع الحذف بيسيبه محبوس،
+// والإلغاء بيسيب أثر في الكشف بدل ما يمسحه.
+const voidTreasuryForDeletedSale = async (customerId, saleId, userId) => {
+    await voidEntriesByReferenceSafe({
+        customerId,
+        referenceType: 'sale_invoice',
+        referenceId: String(saleId),
+        voidedBy: userId || null,
+        reason: 'حذف فاتورة البيع',
+    });
+    await TreasuryEntry.updateMany(
+        { customerId, referenceType: 'sale_return', relatedReferenceId: String(saleId), status: 'active' },
+        {
+            $set: {
+                status: 'voided',
+                voidedAt: new Date(),
+                voidedBy: userId || null,
+                voidReason: 'حذف فاتورة البيع',
+            },
+        }
+    );
+};
 const { round2, allocateProportional } = require('../utils/money');
 const { nextSaleInvoiceNumber, currentSaleInvoiceNumber, COUNTER_KEY } = require('../utils/invoiceNumbering');
 const { withTransactionRetry } = require('../utils/retryTransaction');
@@ -860,6 +885,7 @@ exports.deleteSaleInvoice = async (req, res) => {
         }
 
         await SaleInvoice.deleteOne({ _id: id, customerId: req.customerId }).session(session);
+        await voidTreasuryForDeletedSale(req.customerId, sale._id, req.user?._id);
         await session.commitTransaction();
         return res.json({ status: true, message: 'تم حذف الفاتورة' });
     };
@@ -922,6 +948,7 @@ exports.deleteSaleInvoiceNoTx = async (req, res) => {
         }
 
         await SaleInvoice.deleteOne({ _id: id, customerId: req.customerId });
+        await voidTreasuryForDeletedSale(req.customerId, sale._id, req.user?._id);
         return res.json({ status: true, message: 'تم حذف الفاتورة' });
     } catch (error) {
         return res.status(500).json({ status: false, message: error.message });
@@ -966,6 +993,7 @@ exports.bulkDeleteSaleInvoices = async (req, res) => {
                 }
 
                 await SaleInvoice.findByIdAndDelete(id);
+                await voidTreasuryForDeletedSale(req.customerId, sale._id, req.user?._id);
             }
         }
 
