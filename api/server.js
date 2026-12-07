@@ -2,7 +2,8 @@ const express = require('express');
 const connectDB = require('../config/db');
 const cors = require('cors');
 const helmet = require('helmet');
-const rateLimit = require('express-rate-limit');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+const jwt = require('jsonwebtoken');
 const morgan = require('morgan');
 const compression = require('compression');
 const hpp = require('hpp');
@@ -116,7 +117,7 @@ app.use(compression());
 
 // Auth endpoints – حماية أقوى
 // في بيئة الاختبار بنرفع الحد عشان الاختبارات ما تتصادمش
-const rateLimitMax = process.env.NODE_ENV === 'test' ? (Number(process.env.TEST_AUTH_RATE_LIMIT) || 100000) : 20;
+const rateLimitMax = process.env.NODE_ENV === 'test' ? (Number(process.env.TEST_AUTH_RATE_LIMIT) || 100000) : 10;
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -128,11 +129,50 @@ const authLimiter = rateLimit({
 });
 
 // باقي API
-const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: process.env.NODE_ENV === 'test' ? 100000 : 200,
+// الحد الأساسي بقى لكل مستخدم مسجل (من التوكن) بدل الـIP، لأن الـIP الواحد
+// ممكن يكون مكتب كامل ورا نفس خط الإنترنت، وكان بيقفل السيستم على الكل.
+// وسقف احتياطي أعلى لكل IP عشان محدش يعمل ضغط غير طبيعي.
+const RATE_WINDOW_MS = 15 * 60 * 1000;
+const RATE_USER_MAX = process.env.NODE_ENV === 'test' ? 100000 : 1000;
+const RATE_IP_MAX = process.env.NODE_ENV === 'test' ? 100000 : 3000;
+const RATE_MESSAGE = {
+  status: false,
+  message: 'طلبات كتير في وقت قصير. استنى شوية وجرّب تاني.',
+  type: 'RATE_LIMITED',
+  data: null
+};
+
+// مفتاح المستخدم من التوكن لو موجود، وإلا نرجع للـIP
+const rateKeyForUser = (req) => {
+  try {
+    const auth = req.headers.authorization || '';
+    if (auth.startsWith('Bearer ')) {
+      const decoded = jwt.verify(auth.slice(7), process.env.JWT_SECRET);
+      const uid = decoded && (decoded.id || decoded._id || decoded.userId || decoded.sub);
+      if (uid) return `user:${uid}`;
+    }
+  } catch (e) {
+    // توكن غير صالح أو منتهي: نرجع للـIP (الحماية الفعلية على المسار نفسه)
+  }
+  return `ip:${ipKeyGenerator(req.ip)}`;
+};
+
+const apiUserLimiter = rateLimit({
+  windowMs: RATE_WINDOW_MS,
+  max: RATE_USER_MAX,
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: rateKeyForUser,
+  message: RATE_MESSAGE
+});
+
+const apiIpLimiter = rateLimit({
+  windowMs: RATE_WINDOW_MS,
+  max: RATE_IP_MAX,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(req.ip),
+  message: RATE_MESSAGE
 });
 
 // ليمتر أضيق لاسترجاع كلمة المرور (منع السبام)
@@ -146,7 +186,7 @@ const forgotPasswordLimiter = rateLimit({
 
 app.use('/api/auth', authLimiter);
 app.use('/api/auth/forgot-password', forgotPasswordLimiter);
-app.use('/api', apiLimiter);
+app.use('/api', apiIpLimiter, apiUserLimiter);
 
 
 /* ===========================
