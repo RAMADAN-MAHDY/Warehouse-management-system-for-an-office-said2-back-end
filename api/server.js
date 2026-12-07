@@ -201,6 +201,8 @@ app.use('/api/purchase-invoices', protect, tenantMiddleware, checkSubscription, 
 app.use('/api/inventory-adjustments', protect, tenantMiddleware, checkSubscription, require('../routes/inventoryAdjustmentRoutes'));
 app.use('/api/suppliers', protect, tenantMiddleware, checkSubscription, require('../routes/supplierRoutes'));
 app.use('/api/expenses', protect, tenantMiddleware, checkSubscription, require('../routes/expenseRoutes'));
+// الخزينة: مقبوضات ومدفوعات لكل شركة (صناديق + حركات + تحويلات)
+app.use('/api/treasury', protect, tenantMiddleware, checkSubscription, require('../routes/treasuryRoutes'));
 app.use('/api/excel-files', protect, tenantMiddleware, checkSubscription, require('../routes/excelRoutes'));
 app.use('/api/reports', protect, tenantMiddleware, checkSubscription, require('../routes/reportRoutes'));
 app.use('/api/returns', protect, tenantMiddleware, checkSubscription, require('../routes/returnRoutes'));

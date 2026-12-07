@@ -5,6 +5,8 @@ const protect = require('../middleware/protectMiddleware');
 const tenantMiddleware = require('../middleware/tenantMiddleware');
 const authorize = require('../middleware/authorize');
 const { computePaymentStatus } = require('../utils/paymentStatus');
+const { recordTreasuryEntrySafe, voidEntriesByReferenceSafe } = require('../utils/treasury');
+const TreasuryEntry = require('../models/TreasuryEntry');
 
 const { checkSubscription, checkLimit } = require('../middleware/subscriptionMiddleware');
 
@@ -69,6 +71,22 @@ router.post('/', authorize('admin', 'editor'), checkLimit('expenses'), async (re
             paidAmount,
             paymentStatus
         });
+
+        // حركة خزينة اختيارية للمبلغ المدفوع من المصروف (لو المستخدم اختار صندوق)
+        await recordTreasuryEntrySafe({
+            customerId: req.customerId,
+            accountId: req.body.accountId,
+            direction: 'out',
+            amount: paidAmount,
+            method: req.body.method || 'cash',
+            date: expense.date,
+            description: `مصروف: ${expense.description}`,
+            referenceType: 'expense',
+            referenceId: expense._id,
+            referenceLabel: 'مصروف',
+            createdBy: req.user?._id || null,
+        });
+
         res.status(201).json({ status: true, message: 'تم إضافة المصروف', data: expense });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message });
@@ -103,6 +121,37 @@ router.put('/:id', authorize('admin', 'editor'), async (req, res) => {
             { new: true }
         );
 
+        // لو المصروف كان متسجل على صندوق والتعديل مشدّدش على صندوق، بنحافظ على نفس الصندوق
+        const existingEntry = await TreasuryEntry.findOne({
+            customerId: req.customerId,
+            referenceType: 'expense',
+            referenceId: String(existingExpense._id),
+            status: 'active',
+        }).lean();
+        const accountId = req.body.accountId || existingEntry?.accountId || null;
+
+        // تعديل المصروف بيلغي حركات الخزينة القديمة ويسجل المبلغ المدفوع الحالي من جديد
+        await voidEntriesByReferenceSafe({
+            customerId: req.customerId,
+            referenceType: 'expense',
+            referenceId: existingExpense._id,
+            voidedBy: req.user?._id || null,
+            reason: 'تعديل المصروف',
+        });
+        await recordTreasuryEntrySafe({
+            customerId: req.customerId,
+            accountId,
+            direction: 'out',
+            amount: finalPaidAmount,
+            method: req.body.method || 'cash',
+            date: updatedExpense.date,
+            description: `مصروف: ${updatedExpense.description}`,
+            referenceType: 'expense',
+            referenceId: updatedExpense._id,
+            referenceLabel: 'مصروف',
+            createdBy: req.user?._id || null,
+        });
+
         res.status(200).json({ status: true, message: 'تم تحديث المصروف', data: updatedExpense });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message });
@@ -114,6 +163,16 @@ router.delete('/:id', authorize('admin'), async (req, res) => {
     try {
         const expense = await Expense.findOneAndDelete({ _id: req.params.id, customerId: req.customerId });
         if (!expense) return res.status(404).json({ status: false, message: 'المصروف غير موجود' });
+
+        // حذف المصروف بيلغي حركة الخزينة المرتبطة بيه
+        await voidEntriesByReferenceSafe({
+            customerId: req.customerId,
+            referenceType: 'expense',
+            referenceId: expense._id,
+            voidedBy: req.user?._id || null,
+            reason: 'حذف المصروف',
+        });
+
         res.status(200).json({ status: true, message: 'تم حذف المصروف' });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message });

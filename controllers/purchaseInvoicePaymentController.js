@@ -3,6 +3,7 @@ const PurchaseInvoice = require('../models/PurchaseInvoice');
 const PurchaseInvoicePayment = require('../models/PurchaseInvoicePayment');
 const Supplier = require('../models/Supplier');
 const { computePaymentStatus } = require('../utils/paymentStatus');
+const { recordTreasuryEntrySafe, voidEntriesByReferenceSafe } = require('../utils/treasury');
 
 exports.addPayment = async (req, res) => {
     const session = await mongoose.startSession();
@@ -85,7 +86,23 @@ exports.addPayment = async (req, res) => {
 
         await session.commitTransaction();
         
-        return res.status(201).json({
+                // حركة خزينة اختيارية: لو المستخدم اختار صندوق بنسجل الصرف منه (ما بتكسرش الدفعة لو حصل خطأ)
+        await recordTreasuryEntrySafe({
+            customerId: req.customerId,
+            accountId: req.body.accountId,
+            direction: 'out',
+            amount: Number(amount),
+            method: method || 'cash',
+            date: date ? new Date(date) : new Date(),
+            description: `سداد دفعة لمورد - فاتورة مشتريات #${invoice.invoiceNumber}`,
+            referenceType: 'purchase_invoice_payment',
+            referenceId: createdPayment._id,
+            referenceLabel: `فاتورة مشتريات #${invoice.invoiceNumber}`,
+            supplierId: invoice.supplierId,
+            createdBy: req.user?._id || null,
+        });
+
+return res.status(201).json({
             status: true,
             message: 'تم إضافة الدفعة',
             data: {
@@ -119,7 +136,6 @@ exports.addPayment = async (req, res) => {
         } catch (_) {}
     }
 };
-
 exports.addPaymentNoTx = async (req, res) => {
     try {
         const { id: invoiceId } = req.params;
@@ -174,7 +190,23 @@ exports.addPaymentNoTx = async (req, res) => {
             { $inc: { balance: -Number(amount) } }
         );
 
-        return res.status(201).json({
+                // حركة خزينة اختيارية: لو المستخدم اختار صندوق بنسجل الصرف منه (ما بتكسرش الدفعة لو حصل خطأ)
+        await recordTreasuryEntrySafe({
+            customerId: req.customerId,
+            accountId: req.body.accountId,
+            direction: 'out',
+            amount: Number(amount),
+            method: method || 'cash',
+            date: date ? new Date(date) : new Date(),
+            description: `سداد دفعة لمورد - فاتورة مشتريات #${invoice.invoiceNumber}`,
+            referenceType: 'purchase_invoice_payment',
+            referenceId: createdPayment._id,
+            referenceLabel: `فاتورة مشتريات #${invoice.invoiceNumber}`,
+            supplierId: invoice.supplierId,
+            createdBy: req.user?._id || null,
+        });
+
+return res.status(201).json({
             status: true,
             message: 'تم إضافة الدفعة',
             data: {
@@ -219,7 +251,16 @@ exports.listPayments = async (req, res) => {
             .sort({ date: -1 })
             .lean();
 
-        return res.status(200).json({
+                // نلغي حركة الخزينة المرتبطة بالدفعة لو كانت متسجلة
+        await voidEntriesByReferenceSafe({
+            customerId: req.customerId,
+            referenceType: 'purchase_invoice_payment',
+            referenceId: payment._id,
+            voidedBy: req.user?._id || null,
+            reason: 'إلغاء دفعة مشتريات',
+        });
+
+return res.status(200).json({
             status: true,
             message: 'تم جلب الدفعات',
             data: payments
@@ -338,7 +379,6 @@ exports.voidPayment = async (req, res) => {
         } catch (_) {}
     }
 };
-
 exports.voidPaymentNoTx = async (req, res) => {
     try {
         const { id: invoiceId, paymentId } = req.params;
@@ -394,7 +434,16 @@ exports.voidPaymentNoTx = async (req, res) => {
         payment.voidedBy = req.user._id;
         await payment.save();
 
-        return res.status(200).json({
+                // نلغي حركة الخزينة المرتبطة بالدفعة لو كانت متسجلة
+        await voidEntriesByReferenceSafe({
+            customerId: req.customerId,
+            referenceType: 'purchase_invoice_payment',
+            referenceId: payment._id,
+            voidedBy: req.user?._id || null,
+            reason: 'إلغاء دفعة مشتريات',
+        });
+
+return res.status(200).json({
             status: true,
             message: 'تم إلغاء الدفعة',
             data: {

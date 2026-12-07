@@ -8,6 +8,7 @@ const Client = require('../models/Client');
 const AuditLog = require('../models/AuditLog');
 const Return = require('../models/Return');
 const { computePaymentStatus } = require('../utils/paymentStatus');
+const { recordTreasuryEntrySafe } = require('../utils/treasury');
 const { round2, allocateProportional } = require('../utils/money');
 const { nextSaleInvoiceNumber, currentSaleInvoiceNumber, COUNTER_KEY } = require('../utils/invoiceNumbering');
 const { withTransactionRetry } = require('../utils/retryTransaction');
@@ -1079,6 +1080,23 @@ exports.addSaleInvoicePayment = async (req, res) => {
         );
 
         await session.commitTransaction();
+
+        // حركة خزينة اختيارية: لو المستخدم اختار صندوق بنسجل التحصيل فيه (أي خطأ هنا ما بيكسرش الدفعة)
+        await recordTreasuryEntrySafe({
+            customerId: req.customerId,
+            accountId: req.body.accountId,
+            direction: 'in',
+            amount: payAmount,
+            method: method || 'cash',
+            date: req.body.date,
+            description: `تحصيل دفعة من عميل - فاتورة بيع${sale.invoiceNumber ? ' #' + sale.invoiceNumber : ''}`,
+            referenceType: 'sale_invoice',
+            referenceId: sale._id,
+            referenceLabel: sale.invoiceNumber ? `فاتورة بيع #${sale.invoiceNumber}` : `فاتورة بيع ${sale.modelNumber}`,
+            clientId: sale.clientId || null,
+            createdBy: req.user?._id || null,
+        });
+
         return res.json({ status: true, message: 'تم تسجيل الدفعة', data: sale });
     };
 
@@ -1157,6 +1175,21 @@ exports.addSaleInvoicePaymentNoTx = async (req, res) => {
                 note: note || null
             },
             changes: { before, after: sale.toObject() }
+        });
+
+        await recordTreasuryEntrySafe({
+            customerId: req.customerId,
+            accountId: req.body.accountId,
+            direction: 'in',
+            amount: payAmount,
+            method: method || 'cash',
+            date: req.body.date,
+            description: `تحصيل دفعة من عميل - فاتورة بيع${sale.invoiceNumber ? ' #' + sale.invoiceNumber : ''}`,
+            referenceType: 'sale_invoice',
+            referenceId: sale._id,
+            referenceLabel: sale.invoiceNumber ? `فاتورة بيع #${sale.invoiceNumber}` : `فاتورة بيع ${sale.modelNumber}`,
+            clientId: sale.clientId || null,
+            createdBy: req.user?._id || null,
         });
 
         return res.json({ status: true, message: 'تم تسجيل الدفعة', data: sale });
@@ -1610,6 +1643,22 @@ exports.addGroupPayment = async (req, res) => {
 
         await session.commitTransaction();
 
+        // حركة خزينة اختيارية لدفعة المجموعة
+        await recordTreasuryEntrySafe({
+            customerId: req.customerId,
+            accountId: req.body.accountId,
+            direction: 'in',
+            amount: groupPayAmount,
+            method: method || 'cash',
+            date: req.body.date,
+            description: 'تحصيل دفعة على مجموعة فواتير بيع',
+            referenceType: 'sale_invoice_group',
+            referenceId: groupId,
+            referenceLabel: 'مجموعة فواتير بيع',
+            clientId: targetClientId || null,
+            createdBy: req.user?._id || null,
+        });
+
         const allSales = await SaleInvoice.find({ invoiceGroupId: groupId, customerId: req.customerId }).lean();
         const totalGrand = round2(allSales.reduce((sum, s) => sum + lineNetTotal(s), 0));
         const totalPaid = round2(allSales.reduce((sum, s) => sum + Number(s.paidAmount || 0), 0));
@@ -1718,6 +1767,21 @@ exports.addGroupPaymentNoTx = async (req, res) => {
                 { $inc: { balance: round2(-Number(amount)) } }
             );
         }
+
+        await recordTreasuryEntrySafe({
+            customerId: req.customerId,
+            accountId: req.body.accountId,
+            direction: 'in',
+            amount: groupPayAmount,
+            method: method || 'cash',
+            date: req.body.date,
+            description: 'تحصيل دفعة على مجموعة فواتير بيع',
+            referenceType: 'sale_invoice_group',
+            referenceId: groupId,
+            referenceLabel: 'مجموعة فواتير بيع',
+            clientId: targetClientId || null,
+            createdBy: req.user?._id || null,
+        });
 
         const allSales = await SaleInvoice.find({ invoiceGroupId: groupId, customerId: req.customerId }).lean();
         const totalGrand = round2(allSales.reduce((sum, s) => sum + lineNetTotal(s), 0));
