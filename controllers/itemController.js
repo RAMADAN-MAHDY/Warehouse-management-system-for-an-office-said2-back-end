@@ -10,6 +10,7 @@ const StockMovement = require('../models/StockMovement');
 const Return = require('../models/Return');
 const { applyAdjustmentToItem } = require('./inventoryAdjustmentController');
 const { cleanSearch, containsRegex } = require('../utils/search');
+const { voidEntriesByReferenceSafe } = require('../utils/treasury');
 
 // فلتر الأرشيف: القايمة العادية بتستثني المؤرشف، وفلتر «المؤرشف» بيجيب المؤرشف بس
 const archivedFilter = (archived) => (archived === 'true' ? { archived: true } : { archived: { $ne: true } });
@@ -545,6 +546,16 @@ exports.deleteExpense = async (req, res) => {
     try {
         const expense = await Expense.findOneAndDelete({ _id: req.params.id, customerId: req.customerId });
         if (!expense) return res.status(404).json({ status: false, message: 'المصروف غير موجود', data: null });
+
+        // حذف المصروف بيلغي حركة الخزينة المرتبطة بيه، نفس سلوك المسار الأساسي /api/expenses/:id
+        await voidEntriesByReferenceSafe({
+            customerId: req.customerId,
+            referenceType: 'expense',
+            referenceId: expense._id,
+            voidedBy: req.user?._id || null,
+            reason: 'حذف المصروف',
+        });
+
         res.status(200).json({ status: true, message: 'تم حذف المصروف', data: null });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message, data: null });
