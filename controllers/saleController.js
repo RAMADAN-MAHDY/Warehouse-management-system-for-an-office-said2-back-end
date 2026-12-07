@@ -1821,4 +1821,8 @@ exports.backfillSaleInvoiceNumbers = async (req, res) => {
 
 // إعادة المحاولة تلقائيًا عند تعارض الكتابة على مسارات المعاملات
 exports.addSaleInvoice = withTransactionRetry(exports.addSaleInvoice);
+exports.updateSaleInvoice = withTransactionRetry(exports.updateSaleInvoice);
+exports.deleteSaleInvoice = withTransactionRetry(exports.deleteSaleInvoice);
+exports.addSaleInvoicePayment = withTransactionRetry(exports.addSaleInvoicePayment);
+exports.addGroupPayment = withTransactionRetry(exports.addGroupPayment);
 exports.addSaleInvoiceGroup = withTransactionRetry(exports.addSaleInvoiceGroup);

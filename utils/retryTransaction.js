@@ -63,11 +63,14 @@ const captureResponse = (res) => {
 };
 
 /**
- * بينفّذ هاندلر بيعمل معاملة، ولو فشل بسبب تعارض كتابة بيعيد المحاولة 3 مرات بفاصل قصير.
+ * بينفّذ هاندلر بيعمل معاملة، ولو فشل بسبب تعارض كتابة بيعيد المحاولة.
+ * المحاولات 10 بفاصل أسي مع jitter (50 → 100 → 200 → 400 مللي كحد أقصى)،
+ * وبسقف زمني إجمالي ~2.6 ثانية عشان الطلب ما يعلّقش.
  * لو لسه فاشل بيرجع 503 برسالة عربية مفهومة بدل 500 إنجليزي.
  */
-const withTransactionRetry = (handler, { attempts = 4, delayMs = 60 } = {}) =>
+const withTransactionRetry = (handler, { attempts = 10, baseDelayMs = 50, maxDelayMs = 400, maxElapsedMs = 2600 } = {}) =>
     async function wrappedHandler(req, res) {
+        const startedAt = Date.now();
         for (let attempt = 1; attempt <= attempts; attempt += 1) {
             const { fake, captured } = captureResponse(res);
             let thrown = null;
@@ -94,8 +97,13 @@ const withTransactionRetry = (handler, { attempts = 4, delayMs = 60 } = {}) =>
                 return res.status(503).json({ status: false, message: BUSY_MESSAGE, data: null, type: 'SERVER_BUSY' });
             }
 
-            // فاصل قصير متزايد + عشوائية بسيطة عشان المحاولات ما تتخانقش في نفس اللحظة
-            if (attempt < attempts) await sleep(delayMs * attempt + Math.floor(Math.random() * 40));
+            // فاصل أسي مع jitter: 50/100/200/400، والانتظار عشوائي في نص المدى عشان المحاولات ما تتخانقش
+            if (attempt < attempts) {
+                const ceiling = Math.min(maxDelayMs, baseDelayMs * Math.pow(2, attempt - 1));
+                const wait = Math.floor(ceiling / 2 + Math.random() * (ceiling / 2));
+                if (Date.now() - startedAt + wait > maxElapsedMs) break;
+                await sleep(wait);
+            }
         }
         return res.status(503).json({ status: false, message: BUSY_MESSAGE, data: null, type: 'SERVER_BUSY' });
     };
