@@ -241,7 +241,7 @@ describe('الخزينة: الصناديق والحركات', () => {
 });
 
 describe('الخزينة: الربط بفواتير البيع (توافق للخلف)', () => {
-    test('10) دفعة فاتورة بيع من غير صندوق ما بتعملش حركة، ومع صندوق بتسجل قبض', async () => {
+    test('10) دفعة فاتورة بيع من غير صندوق بترفض، ومع صندوق بتسجل قبض', async () => {
         const c = api(await tenant());
         const cash = await makeAccount(c, 'كاش', 'cash', 0);
 
@@ -257,8 +257,10 @@ describe('الخزينة: الربط بفواتير البيع (توافق لل�
 
         const plainSale = await c.post('/api/sales', { modelNumber: 'TRS-1', name: 'صنف خزينة', quantity: 1, price: 100 });
         expect(plainSale.status).toBe(201);
+        // الصندوق بقى إلزامي: دفعة من غير صندوق بترفض برسالة عربي
         const plainPay = await c.post(`/api/sales/${plainSale.body.data._id}/payment`, { amount: 100, method: 'cash' });
-        expect(plainPay.status).toBe(200);
+        expect(plainPay.status).toBe(400);
+        expect(String(plainPay.body.message || '')).toContain('الصندوق');
         expect(await TreasuryEntry.countDocuments({ referenceType: 'sale_invoice' })).toBe(0);
 
         const linkedSale = await c.post('/api/sales', { modelNumber: 'TRS-1', name: 'صنف خزينة', quantity: 1, price: 100 });

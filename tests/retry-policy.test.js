@@ -98,7 +98,9 @@ describe('تعديل/حذف الفاتورة والدفعات ملفوفين ب�
     test('دفعة على فاتورة: 200', async () => {
         const c = await tenant();
         const sale = await makeSale(c);
-        const r = await c.post(`/api/sales/${sale._id}/payment`, { amount: 50 });
+        const acc = await c.post('/api/treasury/accounts', { name: 'الخزينة الرئيسية', type: 'cash', openingBalance: 0 });
+        expect(acc.status).toBe(201);
+        const r = await c.post(`/api/sales/${sale._id}/payment`, { amount: 50, accountId: acc.body.data._id });
         expect(r.status).toBe(200);
         expect((await SaleInvoice.findById(sale._id)).paidAmount).toBe(50);
     }, 20000);

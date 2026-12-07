@@ -22,13 +22,17 @@ const createPaymentSchema = Joi.object({
         .optional(),
     date: Joi.date()
         .optional(),
-    // صندوق الخزينة اللي الدفعة تخرج منه (اختياري)
+    // صندوق الخزينة إلزامي: من غيره الفلوس بتتسجل كأنها اتدفعت ومش بتخرج من الخزينة
     accountId: Joi.string()
         .trim()
         .hex()
         .length(24)
-        .allow('', null)
-        .optional()
+        .label('الصندوق')
+        .required()
+        .messages({
+            'string.empty': 'لازم تحدد الصندوق اللي الدفعة تخرج منه',
+            'any.required': 'لازم تحدد الصندوق اللي الدفعة تخرج منه'
+        })
 });
 
 module.exports = { createPaymentSchema };

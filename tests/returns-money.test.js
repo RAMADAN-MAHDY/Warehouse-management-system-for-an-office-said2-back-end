@@ -22,6 +22,15 @@ async function authToken() {
     return res.body.data.token;
 }
 
+async function cashAccount(token) {
+    const res = await request(app)
+        .post('/api/treasury/accounts')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name: 'الخزينة الرئيسية', type: 'cash', openingBalance: 0 });
+    expect(res.statusCode).toBe(201);
+    return res.body.data._id;
+}
+
 async function createItem(token, overrides = {}) {
     const res = await request(app)
         .post('/api/items')
@@ -276,10 +285,11 @@ describe('الكسور العشرية وتوزيع الدفعات', () => {
         expect(updated.remainingAmount).toBe(56.66);
 
         // دفع المتبقي بالقرش بالظبط (56.66) لازم يعدي
+        const accountId = await cashAccount(token);
         const pay = await request(app)
             .post(`/api/sales/${line._id}/payment`)
             .set('Authorization', `Bearer ${token}`)
-            .send({ amount: 56.66 });
+            .send({ amount: 56.66, accountId });
         expect(pay.statusCode).toBe(200);
         expect(pay.body.data.paidAmount).toBe(66.66);
         expect(pay.body.data.paymentStatus).toBe('paid');
@@ -301,10 +311,11 @@ describe('الكسور العشرية وتوزيع الدفعات', () => {
         const [first, second] = created.body.data;
 
         // دفع ١٠٠ على فاتورة ٣٠٠: ٣٣.٣٣ للأول و٦٦.٦٧ للتاني
+        const accountId = await cashAccount(token);
         const pay = await request(app)
             .post(`/api/sales/group/${created.body.invoiceGroupId}/payment`)
             .set('Authorization', `Bearer ${token}`)
-            .send({ amount: 100 });
+            .send({ amount: 100, accountId });
         expect(pay.statusCode).toBe(200);
 
         const group = await request(app)
@@ -373,10 +384,11 @@ describe('رسائل الخطأ بالعربي', () => {
         ]);
         const line = created.body.data[0];
 
+        const accountId = await cashAccount(token);
         const pay = await request(app)
             .post(`/api/sales/${line._id}/payment`)
             .set('Authorization', `Bearer ${token}`)
-            .send({ amount: 150 });
+            .send({ amount: 150, accountId });
         expect(pay.statusCode).toBe(400);
         expect(pay.body.message).toMatch(/أكبر من المتبقي/);
         expect(pay.body.message).toMatch(/100\.00/);

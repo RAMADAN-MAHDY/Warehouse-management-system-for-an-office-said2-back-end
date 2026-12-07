@@ -63,8 +63,13 @@ const addSaleInvoicePaymentSchema = Joi.object({
     method: Joi.string().valid('cash', 'bank_transfer', 'cheque', 'other').optional(),
     referenceNumber: Joi.string().trim().max(100).allow('', null).optional(),
     note: Joi.string().trim().max(500).allow('', null).optional(),
-    // صندوق الخزينة اللي الدفعة تتسجل فيه (اختياري) — من غيره الدفعة تتعامل زي الأول
-    accountId: Joi.string().trim().hex().length(24).allow('', null).optional(),
+    // صندوق الخزينة إلزامي: من غيره الفلوس بتتسجل كأنها اتحصّلت ومش بتدخل الخزينة
+    accountId: Joi.string().trim().hex().length(24).label('الصندوق').required().messages({
+        'string.empty': 'لازم تحدد الصندوق اللي الدفعة تدخله',
+        'string.hex': 'الصندوق غير صالح',
+        'string.length': 'الصندوق غير صالح',
+        'any.required': 'لازم تحدد الصندوق اللي الدفعة تدخله'
+    }),
     date: Joi.date().optional()
 });
 
