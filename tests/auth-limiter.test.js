@@ -27,7 +27,11 @@ describe('ليمتر /api/auth', () => {
         expect(third.status).not.toBe(429);
         const fourth = await request(app).post('/api/auth/login').send({ username: 'limuser', password: 'wrong' });
         expect(fourth.status).toBe(429);
-        const reg = await request(app).post('/api/auth/register').send({ username: 'x', password: 'password123' });
-        expect(reg.status).toBe(429);
+        // الليمتر بقى لكل username: اسم تاني مش بيتأثر بحظر limuser
+        const other = await request(app).post('/api/auth/register').send({ username: 'otheruser', password: 'password123', companyName: 'Other Co', email: 'other@test.com' });
+        expect(other.status).not.toBe(429);
+        // ونفس الاسم لسه محظور
+        const sameAgain = await request(app).post('/api/auth/login').send({ username: 'limuser', password: 'password123' });
+        expect(sameAgain.status).toBe(429);
     });
 });

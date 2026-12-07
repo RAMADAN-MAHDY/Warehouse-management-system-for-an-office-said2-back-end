@@ -112,20 +112,49 @@ app.use(hpp());
 app.use(compression());
 
 /* ===========================
+   BODY PARSING
+=========================== */
+
+// لازم يكون قبل الليمترز عشان ليمتر الدخول يقدر يقرا اسم المستخدم من الـbody
+app.use(express.json({ limit: '10kb' }));
+app.use(express.urlencoded({ extended: true, limit: '10kb' }));
+
+/* ===========================
    RATE LIMITING
 =========================== */
 
 // Auth endpoints – حماية أقوى
 // في بيئة الاختبار بنرفع الحد عشان الاختبارات ما تتصادمش
-const rateLimitMax = process.env.NODE_ENV === 'test' ? (Number(process.env.TEST_AUTH_RATE_LIMIT) || 100000) : 10;
+const authAttemptMax = process.env.NODE_ENV === 'test' ? (Number(process.env.TEST_AUTH_RATE_LIMIT) || 100000) : 10;
+const authIpMax = process.env.NODE_ENV === 'test' ? (Number(process.env.TEST_AUTH_IP_LIMIT) || 100000) : 50;
 
-const authLimiter = rateLimit({
+// مفتاح محاولات الدخول: اسم المستخدم نفسه مش الـIP، عشان مكتب كله ورا خط واحد
+// ما يتقفلش على كل الموظفين بسبب محاولات حد فيهم. وسقف أعلى لكل IP كاحتياطي.
+const authKeyForUser = (req) => {
+  const raw = (req.body && (req.body.username || req.body.email)) || '';
+  const key = String(raw).trim().toLowerCase();
+  return key ? `login:${key}` : `login-ip:${ipKeyGenerator(req.ip)}`;
+};
+
+const authUserLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: rateLimitMax,
+  max: authAttemptMax,
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: authKeyForUser,
   // GET /me بيتنادى مع كل فتح للصفحة، فمايتحسبش على ليمتر الدخول والتسجيل
   skip: (req) => req.method === 'GET' && req.path === '/me',
+  message: { status: false, message: 'محاولات دخول كتير. استنى شوية وجرّب تاني.', type: 'RATE_LIMITED', data: null }
+});
+
+const authIpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: authIpMax,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(req.ip),
+  skip: (req) => req.method === 'GET' && req.path === '/me',
+  message: { status: false, message: 'محاولات دخول كتير من نفس الشبكة. استنى شوية وجرّب تاني.', type: 'RATE_LIMITED', data: null }
 });
 
 // باقي API
@@ -184,17 +213,14 @@ const forgotPasswordLimiter = rateLimit({
   message: { status: false, message: 'حاولت كتير. جرّب تاني بعد ساعة.', data: null },
 });
 
-app.use('/api/auth', authLimiter);
+app.use('/api/auth', authIpLimiter, authUserLimiter);
 app.use('/api/auth/forgot-password', forgotPasswordLimiter);
 app.use('/api', apiIpLimiter, apiUserLimiter);
 
 
 /* ===========================
-   BODY PARSING
+   BODY PARSING (اتنقلت فوق قبل الليمترز)
 =========================== */
-
-app.use(express.json({ limit: '10kb' }));
-app.use(express.urlencoded({ extended: true, limit: '10kb' }));
 
 /* ===========================
    DATABASE CONNECTION (Cached for Serverless)
