@@ -805,7 +805,7 @@ exports.exportPurchaseInvoicesToExcel = async (req, res) => {
             'الإجمالي': inv.grandTotal,
             'المدفوع': inv.paidAmount,
             'حالة الدفع': inv.paymentStatus === 'paid' ? 'مدفوعة' : inv.paymentStatus === 'partial' ? 'مدفوعة جزئيًا' : 'غير مدفوعة',
-            'الحالة': inv.status === 'posted' ? 'مثبت' : 'ملغي'
+            'الحالة': inv.status === 'posted' ? 'مرحّلة' : 'ملغية'
         }));
 
         const buffer = exportExcel(data, 'فواتير المشتريات');
