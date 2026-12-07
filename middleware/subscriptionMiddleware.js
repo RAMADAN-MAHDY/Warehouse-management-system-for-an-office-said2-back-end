@@ -4,6 +4,11 @@ const SaleInvoice = require('../models/SaleInvoice');
 const Purchase = require('../models/Purchase');
 const Expense = require('../models/Expense');
 const { resolveEffectiveLimits } = require('../utils/planLimits');
+const cache = require('../utils/cache');
+
+// كاش قصير للاشتراك: كان بيتقرأ من الداتابيز في كل طلب
+const SUB_CACHE_TTL_MS = 60 * 1000;
+const subKey = (customerId) => `sub:${customerId}`;
 
 // القراءة والتصدير مسموحين حتى لو الاشتراك منتهي — المنع على الكتابة بس
 const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -18,7 +23,11 @@ const checkSubscription = async (req, res, next) => {
     }
 
     try {
-        const subscription = await Subscription.findOne({ customerId: req.customerId });
+        let subscription = cache.get(subKey(req.customerId));
+        if (!subscription) {
+            subscription = await Subscription.findOne({ customerId: req.customerId }).lean();
+            if (subscription) cache.set(subKey(req.customerId), subscription, SUB_CACHE_TTL_MS);
+        }
 
         if (!subscription) {
             if (READ_ONLY_METHODS.has(req.method)) return next();
@@ -34,7 +43,8 @@ const checkSubscription = async (req, res, next) => {
         if (subscription.endDate < now) {
             if (subscription.status !== 'expired') {
                 subscription.status = 'expired';
-                await subscription.save();
+                await Subscription.updateOne({ _id: subscription._id }, { $set: { status: 'expired' } });
+                cache.del(subKey(req.customerId));
             }
             if (READ_ONLY_METHODS.has(req.method)) {
                 req.subscription = subscription;

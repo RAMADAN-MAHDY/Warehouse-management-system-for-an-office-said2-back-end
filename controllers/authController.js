@@ -1,4 +1,5 @@
 const User = require('../models/User');
+const cache = require('../utils/cache');
 const Subscription = require('../models/Subscription');
 const Plan = require('../models/Plan');
 const bcrypt = require('bcryptjs');
@@ -137,6 +138,8 @@ exports.logoutUser = async (req, res) => {
         // بنزوّد رقم نسخة التوكن، فأي توكن قديم بيرجع 401 بعد الخروج
         if (req.user && req.user._id) {
             await User.updateOne({ _id: req.user._id }, { $inc: { tokenVersion: 1 } });
+            // طرد فوري من الكاش عشان الخروج يلغي التوكن القديم في نفس اللحظة
+            cache.del(`user:${req.user._id}`);
         }
         return res.json({ status: true, message: 'تم تسجيل الخروج' });
     } catch (error) {

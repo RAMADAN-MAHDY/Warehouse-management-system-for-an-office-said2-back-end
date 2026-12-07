@@ -11,5 +11,8 @@
             "source": "/(.*)",
             "destination": "api/server.js"
         }
+    ],
+    "regions": [
+        "iad1"
     ]
 }

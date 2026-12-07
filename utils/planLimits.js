@@ -1,5 +1,9 @@
 const Plan = require('../models/Plan');
 const Subscription = require('../models/Subscription');
+const cache = require('./cache');
+
+// كاش قصير للخطة: كانت بتتقرأ من الداتابيز في كل طلب محمي
+const PLAN_CACHE_TTL_MS = 60 * 1000;
 
 const LIMIT_KEYS = ['maxItems', 'maxSales', 'maxExpenses', 'maxAiTokensPerCycle'];
 
@@ -10,7 +14,12 @@ const LIMIT_KEYS = ['maxItems', 'maxSales', 'maxExpenses', 'maxAiTokensPerCycle'
 const resolveEffectiveLimits = async (subscription) => {
     if (!subscription) return null;
     try {
-        const plan = await Plan.findOne({ id: subscription.planType }).lean();
+        const planKey = `plan:${subscription.planType}`;
+        let plan = cache.get(planKey);
+        if (!plan) {
+            plan = await Plan.findOne({ id: subscription.planType }).lean();
+            if (plan) cache.set(planKey, plan, PLAN_CACHE_TTL_MS);
+        }
         if (!plan || !plan.limits) return subscription.limits;
 
         const current = subscription.limits || {};

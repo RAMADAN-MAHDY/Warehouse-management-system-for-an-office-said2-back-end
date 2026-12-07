@@ -1,5 +1,9 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const cache = require('../utils/cache');
+
+// كاش قصير للمستخدم: كل طلب محمي كان بيعمل رحلة داتابيز عشان يجيب المستخدم
+const USER_CACHE_TTL_MS = 60 * 1000;
 
 const protectMiddleware = async (req, res, next) => {
     let token;
@@ -23,7 +27,13 @@ const protectMiddleware = async (req, res, next) => {
     }
 
     try {
-        req.user = await User.findById(decoded.id).select('-password');
+        const cacheKey = `user:${decoded.id}`;
+        let user = cache.get(cacheKey);
+        if (!user) {
+            user = await User.findById(decoded.id).select('-password').lean();
+            if (user) cache.set(cacheKey, user, USER_CACHE_TTL_MS);
+        }
+        req.user = user;
         if (!req.user) {
             return res.status(401).json({ status: false, message: 'انتهت الجلسة، يرجى تسجيل الدخول من جديد', data: null });
         }
