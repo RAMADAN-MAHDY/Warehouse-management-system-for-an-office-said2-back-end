@@ -251,16 +251,7 @@ exports.listPayments = async (req, res) => {
             .sort({ date: -1 })
             .lean();
 
-                // نلغي حركة الخزينة المرتبطة بالدفعة لو كانت متسجلة
-        await voidEntriesByReferenceSafe({
-            customerId: req.customerId,
-            referenceType: 'purchase_invoice_payment',
-            referenceId: payment._id,
-            voidedBy: req.user?._id || null,
-            reason: 'إلغاء دفعة مشتريات',
-        });
-
-return res.status(200).json({
+        return res.status(200).json({
             status: true,
             message: 'تم جلب الدفعات',
             data: payments
@@ -344,6 +335,15 @@ exports.voidPayment = async (req, res) => {
         await payment.save({ session });
 
         await session.commitTransaction();
+
+        // نلغي حركة الخزينة المرتبطة بالدفعة بعد نجاح المعاملة، عشان الكاش يرجع للصندوق
+        await voidEntriesByReferenceSafe({
+            customerId: req.customerId,
+            referenceType: 'purchase_invoice_payment',
+            referenceId: payment._id,
+            voidedBy: req.user?._id || null,
+            reason: 'إلغاء دفعة مشتريات',
+        });
 
         return res.status(200).json({
             status: true,
