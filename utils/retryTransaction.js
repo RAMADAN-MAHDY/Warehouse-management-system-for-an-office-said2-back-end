@@ -72,6 +72,8 @@ const withTransactionRetry = (handler, { attempts = 10, baseDelayMs = 50, maxDel
     async function wrappedHandler(req, res) {
         const startedAt = Date.now();
         for (let attempt = 1; attempt <= attempts; attempt += 1) {
+            // سقف زمني إجمالي: لو الشغل نفسه استهلك الوقت، منكملش محاولات عشان الرد ما يتأخرش
+            if (attempt > 1 && Date.now() - startedAt >= maxElapsedMs) break;
             const { fake, captured } = captureResponse(res);
             let thrown = null;
             try {
