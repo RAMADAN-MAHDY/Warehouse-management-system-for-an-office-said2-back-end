@@ -280,14 +280,62 @@ describe('الخزينة: الربط بفواتير البيع (توافق لل�
     });
 });
 
+describe('الخزينة: الدفعة الأولى وقت إنشاء الفاتورة', () => {
+    test('8) دفعة أولى في فاتورة بيع تدخل الصندوق، ودفعة أولى في فاتورة مشتريات تخرج منه، وإلغاء المشتريات يرجّعها', async () => {
+        const c = api(await tenant());
+        const cash = await makeAccount(c, 'الخزينة الرئيسية', 'cash', 1000);
+
+        const item = await c.post('/api/items', { modelNumber: 'INIT-1', name: 'صنف دفعة أولى', customer: 'مورد دفعة أولى', quantity: 10, price: 100, costPrice: 50 });
+        expect(item.status).toBe(201);
+
+        // من غير صندوق: مرفوض
+        const noBox = await c.post('/api/sales', { modelNumber: 'INIT-1', name: 'صنف دفعة أولى', quantity: 2, price: 100, paidAmount: 150 });
+        expect(noBox.status).toBe(400);
+        expect(String(noBox.body.message)).toContain('صندوق');
+
+        // فاتورة بيع بدفعة أولى 150 تدخل الصندوق
+        const sale = await c.post('/api/sales', { modelNumber: 'INIT-1', name: 'صنف دفعة أولى', quantity: 2, price: 100, paidAmount: 150, accountId: cash._id });
+        expect(sale.status).toBe(201);
+        expect(await balanceOf(c, cash._id)).toBe(1150);
+
+        // فاتورة مشتريات بدفعة أولى 60 تخرج من الصندوق
+        const sup = await c.post('/api/suppliers', { name: 'مورد دفعة أولى', phone: '01000000009' });
+        expect(sup.status).toBe(201);
+        const inv = await c.post('/api/purchase-invoices', {
+            supplierId: sup.body.data._id,
+            items: [{ itemId: item.body.data._id, qty: 2, unitCost: 50 }],
+            paidAmount: 60,
+            accountId: cash._id,
+        });
+        expect(inv.status).toBe(201);
+        expect(await balanceOf(c, cash._id)).toBe(1090);
+
+        // إلغاء الفاتورة يرجّع الـ 60 ويلغي الحركة
+        const cancel = await c.post(`/api/purchase-invoices/${inv.body.data._id}/cancel`, {});
+        expect(cancel.status).toBe(200);
+        expect(await balanceOf(c, cash._id)).toBe(1150);
+
+        const purchaseEntries = await TreasuryEntry.find({ referenceType: 'purchase_invoice_payment' }).lean();
+        expect(purchaseEntries.length).toBe(1);
+        expect(purchaseEntries[0].status).toBe('voided');
+        expect(String(purchaseEntries[0].voidReason)).toContain('إلغاء فاتورة مشتريات');
+    }, 60000);
+});
+
 describe('الخزينة: الربط بالمصروفات (توافق للخلف)', () => {
-    test('7) مصروف من غير صندوق ما بيعملش حركة خزينة، ومع صندوق بيعمل صرف والحذف بيلغيها', async () => {
+    test('7) مصروف مدفوع من غير صندوق بيترفض، ومع صندوق بيعمل صرف والحذف بيلغيها', async () => {
         const c = api(await tenant());
         const cash = await makeAccount(c, 'كاش', 'cash', 0);
 
+        // المصروف المدفوع بقى صندوقه إلزامي
         const plain = await c.post('/api/expenses', { description: 'مصروف بدون صندوق', amount: 100, paidAmount: 100 });
-        expect(plain.status).toBe(201);
+        expect(plain.status).toBe(400);
+        expect(String(plain.body.message)).toContain('صندوق');
         expect(await TreasuryEntry.countDocuments({})).toBe(0);
+
+        // مصروف آجل (غير مدفوع) من غير صندوق يعدي عادي لأن مفيش فلوس اتحركت
+        const unpaid = await c.post('/api/expenses', { description: 'مصروف آجل', amount: 100, paidAmount: 0 });
+        expect(unpaid.status).toBe(201);
 
         const linked = await c.post('/api/expenses', {
             description: 'فاتورة كهرباء',

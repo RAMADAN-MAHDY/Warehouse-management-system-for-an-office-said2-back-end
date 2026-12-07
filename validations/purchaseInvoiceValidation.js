@@ -10,6 +10,8 @@ const purchaseInvoiceCreateSchema = Joi.object({
     tax: Joi.number().min(0).max(100000000).optional().default(0),
     discount: Joi.number().min(0).max(100000000).optional().default(0),
     paidAmount: Joi.number().min(0).max(100000000).optional().default(0),
+    // صندوق الخزينة اللي الدفعة الأولى بتتصرف منه (إلزامي وقت الإنشاء لو فيه دفعة)
+    accountId: Joi.string().trim().hex().length(24).allow('', null).optional(),
     items: Joi.array()
         .min(1)
         .items(

@@ -63,6 +63,9 @@ router.post('/', authorize('admin', 'editor'), checkLimit('expenses'), async (re
         if (paidAmount > finalAmount) {
             return res.status(400).json({ status: false, message: 'المبلغ المدفوع أكبر من قيمة الفاتورة' });
         }
+        if (paidAmount > 0 && !req.body.accountId) {
+            return res.status(400).json({ status: false, message: 'لازم تختار صندوق الخزينة اللي اتصرف منه المصروف' });
+        }
         const paymentStatus = computePaymentStatus(finalAmount, paidAmount);
         const expense = await Expense.create({
             customerId: req.customerId,

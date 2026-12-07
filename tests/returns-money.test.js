@@ -93,7 +93,7 @@ describe('المرتجعات — خصم من الفاتورة ورصيد الع�
         const created = await createGroupSale(
             token,
             [{ modelNumber: 'SPK-1', name: 'سماعة', quantity: 4, price: 390 }],
-            { clientId: client._id, paidAmount: 1000 }
+            { clientId: client._id, paidAmount: 1000, accountId: await cashAccount(token) }
         );
         expect(created.statusCode).toBe(201);
         const line = created.body.data[0];
@@ -134,7 +134,7 @@ describe('المرتجعات — خصم من الفاتورة ورصيد الع�
         const created = await createGroupSale(
             token,
             [{ modelNumber: 'SPK-2', name: 'سماعة', quantity: 2, price: 390 }],
-            { clientId: client._id, paidAmount: 700 }
+            { clientId: client._id, paidAmount: 700, accountId: await cashAccount(token) }
         );
         const line = created.body.data[0];
 
@@ -158,7 +158,7 @@ describe('المرتجعات — خصم من الفاتورة ورصيد الع�
         const created = await createGroupSale(
             token,
             [{ modelNumber: 'SPK-3', name: 'سماعة', quantity: 2, price: 390 }],
-            { clientId: client._id, paidAmount: 100 }
+            { clientId: client._id, paidAmount: 100, accountId: await cashAccount(token) }
         );
         const line = created.body.data[0];
 
@@ -224,7 +224,7 @@ describe('لوحة التحكم — العدّ على مستوى الفاتور�
                 { modelNumber: 'B-1', name: 'صنف B', quantity: 1, price: 100 },
                 { modelNumber: 'C-1', name: 'صنف C', quantity: 1, price: 50 },
             ],
-            { clientId: client._id, paidAmount: 216.66 }
+            { clientId: client._id, paidAmount: 216.66, accountId: await cashAccount(token) }
         );
         expect(g.statusCode).toBe(201);
 
@@ -269,10 +269,11 @@ describe('الكسور العشرية وتوزيع الدفعات', () => {
         await createItem(token, { modelNumber: 'F-1', name: 'صنف F', price: 33.33, costPrice: 10 });
         const client = await createClient(token);
 
+        const accountId = await cashAccount(token);
         const created = await createGroupSale(
             token,
             [{ modelNumber: 'F-1', name: 'صنف F', quantity: 2, price: 33.33 }],
-            { clientId: client._id, paidAmount: 10 }
+            { clientId: client._id, paidAmount: 10, accountId }
         );
         const line = created.body.data[0];
         expect(line.total).toBe(66.66);
@@ -285,7 +286,6 @@ describe('الكسور العشرية وتوزيع الدفعات', () => {
         expect(updated.remainingAmount).toBe(56.66);
 
         // دفع المتبقي بالقرش بالظبط (56.66) لازم يعدي
-        const accountId = await cashAccount(token);
         const pay = await request(app)
             .post(`/api/sales/${line._id}/payment`)
             .set('Authorization', `Bearer ${token}`)
@@ -341,7 +341,7 @@ describe('الكسور العشرية وتوزيع الدفعات', () => {
                 { modelNumber: 'I-1', name: 'صنف I', quantity: 1, price: 100 },
                 { modelNumber: 'J-1', name: 'صنف J', quantity: 1, price: 100 },
             ],
-            { paidAmount: 100 }
+            { paidAmount: 100, accountId: await cashAccount(token) }
         );
         const [first, second] = created.body.data;
         expect(first.paidAmount).toBe(50);

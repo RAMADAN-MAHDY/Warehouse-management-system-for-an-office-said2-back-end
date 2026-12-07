@@ -26,7 +26,9 @@ const saleSchema = Joi.object({
     representativeId: Joi.string().trim().allow('', null).optional(),
     clientId: Joi.string().trim().allow('', null).optional(),
     total: Joi.number().min(0).max(100000000).optional(),
-    paidAmount: Joi.number().min(0).max(100000000).optional().default(0)
+    paidAmount: Joi.number().min(0).max(100000000).optional().default(0),
+    // صندوق الخزينة اللي الدفعة الأولى بتتحصل فيه (إلزامي وقت الإنشاء لو فيه دفعة)
+    accountId: Joi.string().trim().hex().length(24).allow('', null).optional()
 });
 
 const bulkDeleteSchema = Joi.object({
@@ -89,7 +91,8 @@ const addSaleGroupSchema = Joi.object({
     clientName: Joi.string().trim().max(100).allow('').optional(),
     representativeId: Joi.string().trim().allow('', null).optional(),
     clientId: Joi.string().trim().allow('', null).optional(),
-    paidAmount: Joi.number().min(0).max(100000000).optional().default(0)
+    paidAmount: Joi.number().min(0).max(100000000).optional().default(0),
+    accountId: Joi.string().trim().hex().length(24).allow('', null).optional()
 });
 
 const addGroupPaymentSchema = addSaleInvoicePaymentSchema;

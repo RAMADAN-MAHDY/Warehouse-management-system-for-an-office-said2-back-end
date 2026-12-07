@@ -7,7 +7,7 @@ const InvoiceFile = require('../models/InvoiceFile');
 const exportExcel = require('../utils/exportExcel');
 const PurchaseInvoicePayment = require('../models/PurchaseInvoicePayment');
 const { computePaymentStatus } = require('../utils/paymentStatus');
-const { voidEntriesByReferenceSafe } = require('../utils/treasury');
+const { recordTreasuryEntrySafe, voidEntriesByReferenceSafe } = require('../utils/treasury');
 const { cleanSearch, containsRegex } = require('../utils/search');
 const { withTransactionRetry } = require('../utils/retryTransaction');
 
@@ -40,6 +40,28 @@ const reverseWeightedAverage = ({ oldStock, oldAvgCost, qty, unitCost }) => {
     if (newStock <= 0) return { newStock, newAvgCost: 0 };
     const newAvgCost = ((oldStock * oldAvgCost) - (qty * unitCost)) / newStock;
     return { newStock, newAvgCost: Math.max(0, newAvgCost) };
+};
+
+// الصندوق إلزامي وقت الإنشاء لو فيه دفعة أولى
+const BOX_REQUIRED_PURCHASE_MSG = 'لازم تختار صندوق الخزينة اللي اتصرف منه المبلغ المدفوع';
+
+// تسجيل حركة خزينة للدفعة الأولى عند إنشاء فاتورة المشتريات (مرتبطة بمعرّف الدفعة عشان الإلغاء يلغيها)
+const recordInitialPurchasePaymentSafe = async (req, invoice, payment) => {
+    if (!req.body.accountId || !payment) return;
+    await recordTreasuryEntrySafe({
+        customerId: req.customerId,
+        accountId: req.body.accountId,
+        direction: 'out',
+        amount: Number(payment.amount || 0),
+        method: 'cash',
+        date: payment.date || invoice.date || new Date(),
+        description: `سداد دفعة أولى عند إنشاء فاتورة مشتريات #${invoice.invoiceNumber}`,
+        referenceType: 'purchase_invoice_payment',
+        referenceId: payment._id,
+        referenceLabel: `فاتورة مشتريات #${invoice.invoiceNumber}`,
+        supplierId: invoice.supplierId,
+        createdBy: req.user?._id || null,
+    });
 };
 
 // إلغاء حركة الخزينة المرتبطة بكل دفعة على الفاتورة (الحركة مربوطة بمعرّف الدفعة)
@@ -77,6 +99,9 @@ exports.createPurchaseInvoice = async (req, res) => {
             return res.status(400).json({ status: false, message: 'إجمالي الفاتورة غير صحيح', data: null });
         }
         const finalPaidAmount = Number(paidAmount);
+        if (finalPaidAmount > 0 && !req.body.accountId) {
+            return res.status(400).json({ status: false, message: BOX_REQUIRED_PURCHASE_MSG, data: null });
+        }
         if (finalPaidAmount > grandTotal) {
             return res.status(400).json({ status: false, message: 'المبلغ المدفوع أكبر من إجمالي الفاتورة', data: null });
         }
@@ -161,8 +186,9 @@ exports.createPurchaseInvoice = async (req, res) => {
             );
         }
 
+        let initialPaymentDoc = null;
         if (finalPaidAmount > 0) {
-            await PurchaseInvoicePayment.create(
+            const initialPayments = await PurchaseInvoicePayment.create(
                 [
                     {
                         customerId: req.customerId,
@@ -178,9 +204,12 @@ exports.createPurchaseInvoice = async (req, res) => {
                 ],
                 { session }
             );
+            initialPaymentDoc = initialPayments[0];
         }
 
         await session.commitTransaction();
+        // حركة خزينة للدفعة الأولى في نفس الصندوق اللي اتصرف منه
+        await recordInitialPurchasePaymentSafe(req, createdInvoice, initialPaymentDoc);
         return res.status(201).json({ status: true, message: 'تم إنشاء فاتورة الشراء', data: createdInvoice });
     };
 
@@ -224,6 +253,9 @@ exports.createPurchaseInvoiceNoTx = async (req, res) => {
             return res.status(400).json({ status: false, message: 'إجمالي الفاتورة غير صحيح', data: null });
         }
         const finalPaidAmount = Number(paidAmount);
+        if (finalPaidAmount > 0 && !req.body.accountId) {
+            return res.status(400).json({ status: false, message: BOX_REQUIRED_PURCHASE_MSG, data: null });
+        }
         if (finalPaidAmount > grandTotal) {
             return res.status(400).json({ status: false, message: 'المبلغ المدفوع أكبر من إجمالي الفاتورة', data: null });
         }
@@ -293,8 +325,9 @@ exports.createPurchaseInvoiceNoTx = async (req, res) => {
             );
         }
 
+        let initialPaymentDocNoTx = null;
         if (finalPaidAmount > 0) {
-            await PurchaseInvoicePayment.create({
+            initialPaymentDocNoTx = await PurchaseInvoicePayment.create({
                 customerId: req.customerId,
                 invoiceId: createdInvoice._id,
                 supplierId,
@@ -307,6 +340,7 @@ exports.createPurchaseInvoiceNoTx = async (req, res) => {
             });
         }
 
+        await recordInitialPurchasePaymentSafe(req, createdInvoice, initialPaymentDocNoTx);
         return res.status(201).json({ status: true, message: 'تم إنشاء فاتورة الشراء', data: createdInvoice });
     } catch (error) {
         return res.status(500).json({ status: false, message: error.message, data: null });

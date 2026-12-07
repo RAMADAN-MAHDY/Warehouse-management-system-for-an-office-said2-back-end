@@ -9,6 +9,33 @@ const AuditLog = require('../models/AuditLog');
 const Return = require('../models/Return');
 const { computePaymentStatus } = require('../utils/paymentStatus');
 const { recordTreasuryEntrySafe, voidEntriesByReferenceSafe } = require('../utils/treasury');
+
+// رسالة الصندوق الإلزامي عند وجود دفعة أولى وقت إنشاء الفاتورة
+const BOX_REQUIRED_SALE_MSG = 'لازم تختار صندوق الخزينة اللي اتحصل فيه المبلغ المدفوع';
+
+// تسجيل حركة خزينة للدفعة الأولى وقت إنشاء فواتير البيع (كل سطر فاتورة بحركته)
+const recordInitialSalePaymentsSafe = async (req, invoices) => {
+    const accountId = req.body.accountId;
+    if (!accountId) return;
+    for (const inv of invoices || []) {
+        const amount = round2(Number(inv.paidAmount || 0));
+        if (amount <= 0) continue;
+        await recordTreasuryEntrySafe({
+            customerId: req.customerId,
+            accountId,
+            direction: 'in',
+            amount,
+            method: 'cash',
+            date: inv.createdAt || new Date(),
+            description: `تحصيل دفعة عند إنشاء فاتورة بيع${inv.invoiceNumber ? ' #' + inv.invoiceNumber : ''}`,
+            referenceType: 'sale_invoice',
+            referenceId: inv._id,
+            referenceLabel: inv.invoiceNumber ? `فاتورة بيع #${inv.invoiceNumber}` : `فاتورة بيع ${inv.modelNumber}`,
+            clientId: inv.clientId || null,
+            createdBy: req.user?._id || null,
+        });
+    }
+};
 const TreasuryEntry = require('../models/TreasuryEntry');
 
 // إلغاء حركات الخزينة المرتبطة بفاتورة اتحذفت (تحصيلات + مرتجعاتها)
@@ -186,6 +213,10 @@ exports.addSaleInvoice = async (req, res) => {
                 data: null
             });
         }
+        if (paidAmount > 0 && !req.body.accountId) {
+            await session.abortTransaction();
+            return res.status(400).json({ status: false, message: BOX_REQUIRED_SALE_MSG, data: null });
+        }
         const paymentStatus = computePaymentStatus(total, paidAmount);
 
         const invoice = await SaleInvoice.create(
@@ -241,6 +272,8 @@ exports.addSaleInvoice = async (req, res) => {
         }
 
         await session.commitTransaction();
+        // حركة خزينة للدفعة الأولى (في نفس الصندوق اللي اتحصل فيه المبلغ)
+        await recordInitialSalePaymentsSafe(req, [created]);
         checkAndNotifyLowStock(updatedItem, req.customerId);
         return res.status(201).json({ status: true, message: 'تم إضافة فاتورة البيع', data: created });
     };
@@ -321,6 +354,9 @@ exports.addSaleInvoiceNoTx = async (req, res) => {
                 data: null
             });
         }
+        if (paidAmount > 0 && !req.body.accountId) {
+            return res.status(400).json({ status: false, message: BOX_REQUIRED_SALE_MSG, data: null });
+        }
         const paymentStatus = computePaymentStatus(total, paidAmount);
 
         const created = await SaleInvoice.create({
@@ -362,6 +398,7 @@ exports.addSaleInvoiceNoTx = async (req, res) => {
             );
         }
 
+        await recordInitialSalePaymentsSafe(req, [created]);
         checkAndNotifyLowStock(item, req.customerId);
         return res.status(201).json({ status: true, message: 'تم إضافة فاتورة البيع', data: created });
     } catch (error) {
@@ -1308,6 +1345,10 @@ exports.addSaleInvoiceGroup = async (req, res) => {
                 data: null
             });
         }
+        if (initialPayment > 0 && !req.body.accountId) {
+            await session.abortTransaction();
+            return res.status(400).json({ status: false, message: BOX_REQUIRED_SALE_MSG, data: null });
+        }
 
         // توزيع الدفعة المقدمة على السطور بنسبة قيمة كل سطر (مش كلها على أول سطر)
         const initialAllocations = allocateProportional(initialPayment, lineTotals);
@@ -1388,6 +1429,8 @@ exports.addSaleInvoiceGroup = async (req, res) => {
         }
 
         await session.commitTransaction();
+        // حركة خزينة للدفعة الأولى على المجموعة (حركة لكل سطر فاتورة)
+        await recordInitialSalePaymentsSafe(req, createdInvoices);
 
         const groupTotals = {
             subTotal: totalGroupPrice,
@@ -1500,6 +1543,9 @@ exports.addSaleInvoiceGroupNoTx = async (req, res) => {
                 data: null
             });
         }
+        if (initialPayment > 0 && !req.body.accountId) {
+            return res.status(400).json({ status: false, message: BOX_REQUIRED_SALE_MSG, data: null });
+        }
 
         // توزيع الدفعة المقدمة على السطور بنسبة قيمة كل سطر (مش كلها على أول سطر)
         const initialAllocations = allocateProportional(initialPayment, lineTotals);
@@ -1566,6 +1612,8 @@ exports.addSaleInvoiceGroupNoTx = async (req, res) => {
                 { $inc: { balance: groupRemainingDebtNoTx } }
             );
         }
+
+        await recordInitialSalePaymentsSafe(req, createdInvoices);
 
         const groupTotals = {
             subTotal: totalGroupPrice,

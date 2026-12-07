@@ -39,6 +39,13 @@ async function makeSupplier(c, name = 'مورد') {
     expect(r.status).toBe(201);
     return r.body.data;
 }
+let cashSeq = 0;
+async function makeCash(c) {
+    cashSeq += 1;
+    const r = await c.post('/api/treasury/accounts', { name: `كاش ${cashSeq}`, type: 'cash', openingBalance: 0 });
+    expect(r.status).toBe(201);
+    return r.body.data;
+}
 const itemNow = (id) => Item.findById(id).lean();
 const supplierBalance = async (id) => (await Supplier.findById(id).lean()).balance;
 
@@ -80,7 +87,7 @@ describe('تعديل فاتورة شراء يعدّل المخزون والتك�
         const item = await makeItem(c);
         const sup = await makeSupplier(c);
         const inv = await c.post('/api/purchase-invoices', { supplierId: sup._id, items: [{ itemId: item._id, qty: 10, unitCost: 5 }] });
-        const sale = await c.post('/api/sales', { modelNumber: 'M-1', name: 'صنف', quantity: 8, price: 20, total: 160, paidAmount: 160 });
+        const sale = await c.post('/api/sales', { modelNumber: 'M-1', name: 'صنف', quantity: 8, price: 20, total: 160, paidAmount: 160, accountId: (await makeCash(c))._id });
         expect(sale.status).toBe(201);
         const movementsBefore = await StockMovement.countDocuments();
 
@@ -167,8 +174,8 @@ describe('حذف فاتورة بيع عليها مرتجعات', () => {
     test('الحذف الجماعي بيتخطى الفواتير اللي عليها مرتجعات ويكمل الباقي', async () => {
         const c = api(await tenant());
         const item = await makeItem(c, { quantity: 100, costPrice: 10 });
-        const s1 = await c.post('/api/sales', { modelNumber: 'M-1', name: 'صنف', quantity: 10, price: 20, total: 200, paidAmount: 200 });
-        const s2 = await c.post('/api/sales', { modelNumber: 'M-1', name: 'صنف', quantity: 5, price: 20, total: 100, paidAmount: 100 });
+        const s1 = await c.post('/api/sales', { modelNumber: 'M-1', name: 'صنف', quantity: 10, price: 20, total: 200, paidAmount: 200, accountId: (await makeCash(c))._id });
+        const s2 = await c.post('/api/sales', { modelNumber: 'M-1', name: 'صنف', quantity: 5, price: 20, total: 100, paidAmount: 100, accountId: (await makeCash(c))._id });
         await c.post('/api/returns', { saleInvoiceId: s1.body.data._id, quantity: 2 });
         // المخزون: 100-10-5+2 = 87
         expect((await itemNow(item._id)).quantity).toBe(87);
@@ -199,7 +206,7 @@ describe('منع الحذف النهائي لصنف أو مورد عليه حر�
     test('صنف عليه فاتورة بيع: 409', async () => {
         const c = api(await tenant());
         const item = await makeItem(c, { quantity: 10, costPrice: 1 });
-        await c.post('/api/sales', { modelNumber: 'M-1', name: 'صنف', quantity: 1, price: 20, total: 20, paidAmount: 20 });
+        await c.post('/api/sales', { modelNumber: 'M-1', name: 'صنف', quantity: 1, price: 20, total: 20, paidAmount: 20, accountId: (await makeCash(c))._id });
         const d = await c.del(`/api/items/${item._id}`);
         expect(d.status).toBe(409);
         expect(await Item.countDocuments()).toBe(1);
