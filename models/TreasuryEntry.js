@@ -54,6 +54,7 @@ const treasuryEntrySchema = new mongoose.Schema(
                 'transfer',
                 'sale_invoice',
                 'sale_invoice_group',
+                'sale_return',
                 'purchase_invoice_payment',
                 'expense',
             ],
@@ -62,6 +63,12 @@ const treasuryEntrySchema = new mongoose.Schema(
         },
         // معرّف المستند (نص عشان يشتغل مع الـObjectId والـgroupId)
         referenceId: {
+            type: String,
+            default: null,
+            index: true,
+        },
+        // المستند الأب: حركة المرتجع بتربط بالفاتورة الأصلية هنا
+        relatedReferenceId: {
             type: String,
             default: null,
             index: true,

@@ -8,6 +8,7 @@ const { computePaymentStatus } = require('../utils/paymentStatus');
 const { round2 } = require('../utils/money');
 const mongoose = require('mongoose');
 const { withTransactionRetry } = require('../utils/retryTransaction');
+const { refundTreasuryForSaleReturn, voidEntriesByReferenceSafe } = require('../utils/treasury');
 const { WHOLE_QTY_MESSAGE, isWholeQuantity } = require('../utils/quantityRules');
 
 // Mongoose: تمرير session اختياري (لو مفيش transaction شغالة بنكمل من غيرها)
@@ -168,6 +169,16 @@ const addReturnCore = async (req, session) => {
         );
     }
 
+    // 10. رد الكاش من الخزينة (نفس صندوق التحصيل، وبس القدر اللي اتحصل فعلاً)
+    //     الفاتورة الآجلة: مفيش كاش، المرتجع بينزل من المتبقي على العميل
+    const treasuryRefunds = await refundTreasuryForSaleReturn({
+        customerId: req.customerId,
+        sale,
+        returnId: returnRecord[0]._id,
+        refundAmount,
+        userId: req.user?._id || null,
+    });
+
     return {
         code: 201,
         body: {
@@ -181,7 +192,13 @@ const addReturnCore = async (req, session) => {
                 netTotal: netInvoiceTotal,
                 remainingAmount: round2(netInvoiceTotal - Number(sale.paidAmount || 0)),
                 paymentStatus: sale.paymentStatus
-            }
+            },
+            treasuryRefunds: treasuryRefunds.map((e) => ({
+                accountId: e.accountId,
+                amount: e.amount,
+                direction: e.direction,
+                description: e.description
+            }))
         }
     };
 };
@@ -236,6 +253,15 @@ const deleteReturnCore = async (req, session) => {
     );
 
     await applySession(Return.deleteOne({ _id: id }), session);
+
+    // إلغاء حركة الخزينة المرتبطة بالمرتجع (لو كانت اتعملت)
+    await voidEntriesByReferenceSafe({
+        customerId: req.customerId,
+        referenceType: 'sale_return',
+        referenceId: String(returnRecord._id),
+        voidedBy: req.user?._id || null,
+        reason: 'حذف سجل المرتجع',
+    });
 
     return { code: 200, body: { status: true, message: 'تم حذف سجل المرتجع وتحديث المخزن' } };
 };
