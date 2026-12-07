@@ -137,13 +137,17 @@ exports.addSaleInvoice = async (req, res) => {
             return res.status(400).json({ status: false, message: `الصنف (${item.name} - ${item.modelNumber}) مؤرشف، مش ممكن تستخدمه في عملية جديدة.`, data: null });
         }
 
-        if (item.quantity < quantity) {
+        // خصم ذري: الشرط على الكمية المتاحة جوه الفلتر، والتحديث $inc بالسالب
+        // لو رجع null يبقى الكمية مش كفاية (مفيش أي كتابة حصلت)
+        const updatedItem = await Item.findOneAndUpdate(
+            { _id: item._id, customerId: req.customerId, quantity: { $gte: Number(quantity) } },
+            { $inc: { quantity: -Number(quantity) } },
+            { new: true, session }
+        );
+        if (!updatedItem) {
             await session.abortTransaction();
             return res.status(400).json({ status: false, message: 'الكمية غير متوفرة', data: null });
         }
-
-        item.quantity -= quantity;
-        await item.save({ session });
 
         const total = round2(Number(quantity) * Number(price));
         const unitCost = item.costPrice || item.price || 0;
@@ -211,7 +215,7 @@ exports.addSaleInvoice = async (req, res) => {
         }
 
         await session.commitTransaction();
-        checkAndNotifyLowStock(item, req.customerId);
+        checkAndNotifyLowStock(updatedItem, req.customerId);
         return res.status(201).json({ status: true, message: 'تم إضافة فاتورة البيع', data: created });
     };
 
@@ -273,9 +277,13 @@ exports.addSaleInvoiceNoTx = async (req, res) => {
             return res.status(400).json({ status: false, message: `الصنف (${item.name} - ${item.modelNumber}) مؤرشف، مش ممكن تستخدمه في عملية جديدة.`, data: null });
         }
 
-        if (item.quantity < quantity) return res.status(400).json({ status: false, message: 'الكمية غير متوفرة', data: null });
-        item.quantity -= quantity;
-        await item.save();
+        // خصم ذري (مسار من غير ترانساكشن): نفس الشرط والـ$inc، مفيش أي كتابة لو الكمية مش كفاية
+        const updatedItemNoTx = await Item.findOneAndUpdate(
+            { _id: item._id, customerId: req.customerId, quantity: { $gte: Number(quantity) } },
+            { $inc: { quantity: -Number(quantity) } },
+            { new: true }
+        );
+        if (!updatedItemNoTx) return res.status(400).json({ status: false, message: 'الكمية غير متوفرة', data: null });
 
         const total = round2(Number(quantity) * Number(price));
         const unitCost = item.costPrice || item.price || 0;
