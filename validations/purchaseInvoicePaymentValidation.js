@@ -21,6 +21,13 @@ const createPaymentSchema = Joi.object({
         .max(500)
         .optional(),
     date: Joi.date()
+        .optional(),
+    // صندوق الخزينة اللي الدفعة تخرج منه (اختياري)
+    accountId: Joi.string()
+        .trim()
+        .hex()
+        .length(24)
+        .allow('', null)
         .optional()
 });
 

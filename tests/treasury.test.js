@@ -226,6 +226,56 @@ describe('الخزينة: الصناديق والحركات', () => {
         // الحركات الملغية بتتشال مع الصندوق
         expect(await TreasuryEntry.countDocuments({ accountId: cash._id })).toBe(0);
     });
+
+    test('9) التحقق ما بيشيلش accountId من دفعة البيع ولا دفعة المشتريات', () => {
+        const { addSaleInvoicePaymentSchema } = require('../validations/saleValidation');
+        const { createPaymentSchema } = require('../validations/purchaseInvoicePaymentValidation');
+        const id = '507f1f77bcf86cd799439011';
+        const saleOk = addSaleInvoicePaymentSchema.validate({ amount: 100, accountId: id }, { stripUnknown: true });
+        expect(saleOk.error).toBeUndefined();
+        expect(saleOk.value.accountId).toBe(id);
+        const purchaseOk = createPaymentSchema.validate({ amount: 50, accountId: id }, { stripUnknown: true });
+        expect(purchaseOk.error).toBeUndefined();
+        expect(purchaseOk.value.accountId).toBe(id);
+    });
+});
+
+describe('الخزينة: الربط بفواتير البيع (توافق للخلف)', () => {
+    test('10) دفعة فاتورة بيع من غير صندوق ما بتعملش حركة، ومع صندوق بتسجل قبض', async () => {
+        const c = api(await tenant());
+        const cash = await makeAccount(c, 'كاش', 'cash', 0);
+
+        const item = await c.post('/api/items', {
+            modelNumber: 'TRS-1',
+            name: 'صنف خزينة',
+            price: 100,
+            costPrice: 50,
+            quantity: 10,
+            customer: 'م',
+        });
+        expect(item.status).toBe(201);
+
+        const plainSale = await c.post('/api/sales', { modelNumber: 'TRS-1', name: 'صنف خزينة', quantity: 1, price: 100 });
+        expect(plainSale.status).toBe(201);
+        const plainPay = await c.post(`/api/sales/${plainSale.body.data._id}/payment`, { amount: 100, method: 'cash' });
+        expect(plainPay.status).toBe(200);
+        expect(await TreasuryEntry.countDocuments({ referenceType: 'sale_invoice' })).toBe(0);
+
+        const linkedSale = await c.post('/api/sales', { modelNumber: 'TRS-1', name: 'صنف خزينة', quantity: 1, price: 100 });
+        const linkedPay = await c.post(`/api/sales/${linkedSale.body.data._id}/payment`, {
+            amount: 100,
+            method: 'cash',
+            accountId: cash._id,
+        });
+        expect(linkedPay.status).toBe(200);
+
+        const entries = await TreasuryEntry.find({ referenceType: 'sale_invoice' }).lean();
+        expect(entries.length).toBe(1);
+        expect(entries[0].direction).toBe('in');
+        expect(entries[0].amount).toBe(100);
+        expect(String(entries[0].accountId)).toBe(String(cash._id));
+        expect(await balanceOf(c, cash._id)).toBe(100);
+    });
 });
 
 describe('الخزينة: الربط بالمصروفات (توافق للخلف)', () => {

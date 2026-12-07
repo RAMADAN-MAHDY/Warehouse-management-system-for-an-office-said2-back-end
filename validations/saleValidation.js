@@ -62,7 +62,10 @@ const addSaleInvoicePaymentSchema = Joi.object({
     }),
     method: Joi.string().valid('cash', 'bank_transfer', 'cheque', 'other').optional(),
     referenceNumber: Joi.string().trim().max(100).allow('', null).optional(),
-    note: Joi.string().trim().max(500).allow('', null).optional()
+    note: Joi.string().trim().max(500).allow('', null).optional(),
+    // صندوق الخزينة اللي الدفعة تتسجل فيه (اختياري) — من غيره الدفعة تتعامل زي الأول
+    accountId: Joi.string().trim().hex().length(24).allow('', null).optional(),
+    date: Joi.date().optional()
 });
 
 const addSaleGroupSchema = Joi.object({
