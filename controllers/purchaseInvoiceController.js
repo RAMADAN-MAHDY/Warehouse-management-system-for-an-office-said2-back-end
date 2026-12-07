@@ -804,7 +804,7 @@ exports.exportPurchaseInvoicesToExcel = async (req, res) => {
             'عدد الأصناف': inv.items?.length || 0,
             'الإجمالي': inv.grandTotal,
             'المدفوع': inv.paidAmount,
-            'حالة الدفع': inv.paymentStatus === 'paid' ? 'مدفوع' : inv.paymentStatus === 'partial' ? 'جزئي' : 'غير مدفوع',
+            'حالة الدفع': inv.paymentStatus === 'paid' ? 'مدفوعة' : inv.paymentStatus === 'partial' ? 'مدفوعة جزئيًا' : 'غير مدفوعة',
             'الحالة': inv.status === 'posted' ? 'مثبت' : 'ملغي'
         }));
 
