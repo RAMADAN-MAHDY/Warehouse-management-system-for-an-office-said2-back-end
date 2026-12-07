@@ -114,7 +114,12 @@ const checkLimit = (resource) => {
             const config = limitsMap[resource];
             if (!config) return next();
 
-            const limit = subscription.limits?.[config.limit] || 0;
+            // مورد مش متسجل في الخطة (أو قيمته مش رقم صالح) = غير محدود، سلوك افتراضي آمن
+            // بدل ما يتقفل على صفر ويرفض كل إضافة. الصفر المتسجل صراحة لسه بيمنع.
+            const rawLimit = subscription.limits?.[config.limit];
+            if (rawLimit === undefined || rawLimit === null || rawLimit === '') return next();
+            const limit = Number(rawLimit);
+            if (!Number.isFinite(limit) || limit < 0) return next();
             
             // حساب الاستهلاك الفعلي حالياً لضمان الدقة
             let currentUsage = 0;
